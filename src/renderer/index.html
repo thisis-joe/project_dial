@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Project Dial</title>
+  <link rel="stylesheet" href="./app.css">
+  <link rel="stylesheet" href="./dashboard.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="app-header">
+    <span class="brand"><span class="brand-mark" aria-hidden="true"></span>Project Dial</span>
+    <nav class="repo-list" id="repo-list" aria-label="저장소" data-testid="repo-select"></nav>
+    <button type="button" class="app-button" data-action="add-repo" data-testid="add-repo"><span aria-hidden="true">＋</span> 저장소 추가</button>
+  </header>
+  <main class="workspace">
+    <div id="workspace-head"></div>
+    <div id="workspace-status" role="status" aria-live="polite"></div>
+    <div id="dashboard"></div>
+  </main>
+  <dialog id="setup" aria-labelledby="setup-title"></dialog>
+</body>
+</html>
