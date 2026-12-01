@@ -118,7 +118,11 @@ async function localSources(t) {
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
     if (url.pathname.startsWith('/fleet/')) {
-      const samples = [['a-ram', 'total', 1000], ['a-ram', 'available', 100], ['z-cpu', 'cpu', 99]];
+      const samples = [
+        ['a-ram', 'total', 1000], ['a-ram', 'available', 100],
+        ['middle', 'cpu', 10], ['middle', 'total', 1000], ['middle', 'available', 900],
+        ['z-cpu', 'cpu', 99],
+      ];
       json(response, url.pathname.endsWith('/query_range') ? { status: 'success', data: { resultType: 'matrix', result: [] } }
         : vector(samples.map(([instance, dial_measure, value]) => [{ job: 'node', instance, dial_measure }, value])));
       return;
