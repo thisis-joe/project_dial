@@ -396,8 +396,9 @@ test('registers an empty repository, discovers real card capabilities, and resto
 test('keeps missing pins actionable and explains empty latency rankings', async t => {
   let route = '/orders';
   let baseline = 'higher';
-  let onlyEmpty = false;
+  let current = 'complete';
   const sources = await localSources(t, (url, response) => {
+    if (current === 'offline') return json(response, {}, 503);
     const body = apiSamples(url);
     if (url.pathname.endsWith('/query_range')) {
       if (baseline === 'offline') return json(response, {}, 503);
@@ -406,7 +407,8 @@ test('keeps missing pins actionable and explains empty latency rankings', async 
         if (row.metric.le === '0.1') row.values = row.values.map(([time]) => [time, '0']);
       }
     }
-    if (onlyEmpty) body.data.result = body.data.result.filter(row => row.metric.route === '/empty');
+    if (current === 'empty') body.data.result = body.data.result.filter(row => row.metric.route === '/empty');
+    if (current === 'counts') body.data.result = body.data.result.filter(row => row.metric.dial_measure === 'count');
     for (const row of body.data.result) if (row.metric.route === '/orders') row.metric.route = route;
     json(response, body);
   });
@@ -421,6 +423,13 @@ test('keeps missing pins actionable and explains empty latency rankings', async 
   await page.getByRole('button', { name: 'GET /orders 고정', exact: true }).click();
   await page.keyboard.press('Escape');
 
+  current = 'offline';
+  await page.getByTestId('global-day').click();
+  await expectText(latency, '503');
+  await expectText(latency, /GET.*\/orders.*관측 여부 미확인/s);
+  current = 'complete';
+  await page.getByTestId('global-hour').click();
+  await waitForRefresh(page);
   baseline = 'empty';
   await page.getByTestId('refresh').click();
   await expectText(latency, '비교할 과거 표본 부족');
@@ -432,11 +441,15 @@ test('keeps missing pins actionable and explains empty latency rankings', async 
   await latency.locator('h3 button').click();
   await detail(page, 'latency').getByRole('button', { name: 'GET /orders 고정 해제', exact: true }).click();
   assert.equal(await detail(page, 'latency').getByText('/orders', { exact: true }).count(), 0);
+  assert.equal(await detail(page, 'latency').evaluate(el => el.contains(document.activeElement)), true);
   await page.keyboard.press('Escape');
   baseline = 'empty';
-  onlyEmpty = true;
+  current = 'empty';
   await page.getByTestId('refresh').click();
   await expectText(latency, '현재 p95를 비교할 표본 부족');
+  current = 'counts';
+  await page.getByTestId('refresh').click();
+  await expectText(latency, '현재 p95 미계측');
 });
 
 async function waitForFullscreen(app, value) {
