@@ -1,0 +1,22 @@
+{
+  "name": "project-dial",
+  "version": "0.1.0",
+  "private": true,
+  "description": "개인 저장소 운영 현황판",
+  "main": "src/main/index.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/sources.test.cjs"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "playwright": "1.65.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "type": "module"
+}
