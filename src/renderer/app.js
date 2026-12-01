@@ -102,7 +102,7 @@ function render() {
             <button type="button" data-action="range" data-range="hour" data-testid="global-hour" aria-pressed="${state.range === 'hour'}">최근 1시간</button>
             <button type="button" data-action="range" data-range="day" data-testid="global-day" aria-pressed="${state.range === 'day'}">24시간</button>
           </div>
-          ${configured ? '<button type="button" class="app-button" data-action="refresh" data-testid="refresh">새로고침</button>' : ''}
+          ${configured ? '<button type="button" class="app-button" data-action="refresh" data-testid="refresh" title="보고 있는 저장소와 환경을 1분마다 자동 조회합니다.">새로고침</button>' : ''}
           <button type="button" class="app-button" data-action="settings" data-testid="settings">연결·설정</button>
           ${demoLoaded ? '' : '<button type="button" class="app-button quiet" data-action="demo" data-testid="demo-load">예시 둘러보기</button>'}
         </div>

@@ -44,6 +44,8 @@ export class Setup {
       repository: repo?.repository ?? '',
       inputs: structuredClone(current.sources),
       cards: current.cards.filter((id) => !current.hidden.includes(id)),
+      suggestCards: !current.cards.length && !current.hidden.length &&
+        !Object.values(current.cache).some(readings => Object.values(readings).some(reading => reading.lastSuccessAt)),
       note: '',
       busy: false
     };
@@ -115,6 +117,7 @@ export class Setup {
         <h3 id="source-${kind}">${title}</h3>
         <p class="field-note">${description}</p>
         ${field(kind + '-url', title + ' URL', config.url, placeholder, 'url')}
+        ${kind === 'http' ? '<p class="field-note">기본 범위는 이 주소의 전체 데이터입니다. 같은 메서드와 경로의 요청을 합산하므로 공유 서버에서는 job 또는 instance로 범위를 좁히세요.</p>' : ''}
         ${kind === 'openapi' ? '' : `
           <details class="source-options" data-source="${kind}">
             <summary>${kind === 'http' ? '범위와 지표 설정' : '호스트 범위 설정'}</summary>
@@ -192,6 +195,7 @@ export class Setup {
     } else if (target.name === 'environment') {
       draft.env.name = target.value;
     } else if (target.name === 'cards') {
+      draft.suggestCards = false;
       draft.cards = draft.cards.filter((id) => id !== target.value);
       if (target.checked) draft.cards.push(target.value);
     } else {
@@ -281,6 +285,10 @@ export class Setup {
       } else {
         delete draft.env.sources[kind];
       }
+    }
+    if (draft.suggestCards) {
+      const env = viewEnvironment(draft.env, draft.range);
+      draft.cards = CATALOG.filter(({ id }) => !cardAvailability(this.dashboardRepo(), env, id)).map(({ id }) => id);
     }
     draft.step = 'cards';
     this.render();

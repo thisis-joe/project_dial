@@ -107,11 +107,11 @@ export function cardAvailability(repo, env, id) {
   const readings = env.readings ?? {};
   const routes = readings.http?.data?.routes ?? [];
   switch (id) {
-    case 'workers': return demo === fixtureData.store ? '' : '서비스와 복제본 라벨 연결 필요';
-    case 'release': return demo ? '' : 'CI 또는 배포 근거 연결 필요';
-    case 'memory': return demo ? '' : '컨테이너 계측 및 배포 그룹 연결 필요';
-    case 'logs': return demo?.logs ? '' : '오류 로그 소스 연결 필요';
-    case 'changes': return demo ? '' : '배포나 오류 이벤트를 제공하는 소스 연결 필요';
+    case 'workers': return demo === fixtureData.store ? '' : 'store-platform 예시에서만 제공';
+    case 'logs': return demo?.logs ? '' : 'store-platform 예시에서만 제공';
+    case 'release':
+    case 'memory':
+    case 'changes': return demo ? '' : '예시에서만 제공';
     case 'host': return demo || readings.prometheus?.data?.hosts?.length ? '' : sourceReason(env, 'prometheus', '호스트 CPU·RAM 시계열 미제공');
     case 'routes':
       return demo || routes.length || readings.openapi?.data?.routes?.length
@@ -520,7 +520,7 @@ export class Dashboard {
       ${this.editing ? this.layoutEditor(cards) : ''}
       ${cards.length ? `<div class="dial-board">${cards.map(id => this.card(id, demo)).join('')}</div>` : `<div class="dial-board-empty">
         <h3>표시할 운영 항목이 없습니다</h3>
-        ${note('소스를 연결하고 수집 가능한 항목을 선택할 수 있습니다.')}
+        ${note(Object.keys(env.sources).length ? '연결·설정에서 소스 상태와 표시할 카드를 확인하세요.' : '소스를 연결하고 수집 가능한 항목을 선택할 수 있습니다.')}
         ${button('dashboard-settings', '연결·설정', 'class="dial-button"')}
       </div>`}`;
     if (restore) this.restoreFocus(restore, this.overview);

@@ -247,6 +247,12 @@ test('registers an empty repository, discovers real card capabilities, and resto
   assert.equal(await select(page, 'routes').isEnabled(), true);
   assert.equal(await select(page, 'latency').isEnabled(), false);
   assert.equal(await select(page, 'traffic').isEnabled(), false);
+  assert.equal(await select(page, 'routes').isChecked(), true);
+  await select(page, 'routes').uncheck();
+  await page.getByRole('button', { name: '연결 수정' }).click();
+  await page.getByTestId('sources-check').click();
+  await expectVisible(select(page, 'routes'));
+  assert.equal(await select(page, 'routes').isChecked(), false);
   await select(page, 'routes').check();
   await page.getByTestId('save-repo').click();
 
@@ -262,7 +268,10 @@ test('registers an empty repository, discovers real card capabilities, and resto
   await page.getByTestId('prometheus-job').fill('acceptance');
   await page.getByTestId('prometheus-instance').fill('acceptance-host');
   await page.getByTestId('sources-check').click();
-  for (const id of ['latency', 'traffic', 'host']) await select(page, id).check();
+  for (const id of ['latency', 'traffic', 'host']) {
+    assert.equal(await select(page, id).isChecked(), false);
+    await select(page, id).check();
+  }
   await page.getByTestId('save-repo').click();
 
   const host = card(page, 'host');

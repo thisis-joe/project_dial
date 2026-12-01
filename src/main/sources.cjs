@@ -56,7 +56,7 @@ async function sourceText(url, accept) {
   if (!response.ok) {
     const { status } = response;
     await response.body?.cancel().catch(() => {});
-    if ([401, 403].includes(status)) throw new Error(`소스 읽기 권한이 없습니다 (HTTP ${status}).`);
+    if ([401, 403].includes(status)) throw new Error(`소스 읽기 권한이 없습니다 (HTTP ${status}). 이 앱은 소스 로그인이나 토큰 입력을 지원하지 않습니다.`);
     if (status >= 300 && status < 400) throw new Error('소스가 다른 주소로 이동했습니다. 최종 URL을 입력하세요.');
     if (status === 404) throw new Error('소스 주소에서 읽기 API나 명세를 찾지 못했습니다 (HTTP 404).');
     throw new Error(`소스가 조회 요청을 처리하지 못했습니다 (HTTP ${status}).`);
