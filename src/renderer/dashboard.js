@@ -289,12 +289,12 @@ function routeList(env, routes, mode, withPins) {
   return `<ul class="dial-route-list">${routes.map(route => {
     let value = '';
     if (mode === 'traffic') value = sampleCount(route.count);
-    if (mode === 'latency') value = route.missing ? '이번 조회에서 미관측' : apiObservation(route.samples, route.p95Ms);
+    if (mode === 'latency') value = route.missingReason ?? apiObservation(route.samples, route.p95Ms);
     if (mode === 'change') value = `+${format(route.p95Ms - route.baselineP95Ms)} ms`;
-    const comparison = mode === 'latency' && withPins && !route.missing
+    const comparison = mode === 'latency' && withPins && !route.missingReason
       ? note(`평소 p95 ${apiObservation(route.baselineSamples, route.baselineP95Ms)}`) : '';
     return `<li><div class="dial-route-line">${routeName(route)}
-      <div class="dial-route-value">${value ? `<span>${escapeHtml(value)}</span>` : ''}${withPins || route.missing ? pinButton(env, route) : ''}</div>
+      <div class="dial-route-value">${value ? `<span>${escapeHtml(value)}</span>` : ''}${withPins || route.missingReason ? pinButton(env, route) : ''}</div>
     </div>${comparison}</li>`;
   }).join('')}</ul>`;
 }
@@ -318,8 +318,12 @@ function latencyCard(env, routes, range, detailed) {
   const comparable = valid.filter(route => route.baselineSamples >= 20 && route.baselineP95Ms != null);
   const changed = comparable.filter(route => delta(route) > 0)
     .sort((left, right) => delta(right) - delta(left) || routeId(left).localeCompare(routeId(right))).slice(0, 5);
-  const currentEmpty = '현재 p95를 비교할 표본 부족 · 경로당 20건 이상 필요';
-  const baselineError = env.readings?.http?.data?.baselineError;
+  const reading = env.readings?.http;
+  let currentEmpty = '현재 p95를 비교할 표본 부족 · 경로당 20건 이상 필요';
+  if (!routes.some(route => route.samples != null)) {
+    currentEmpty = reading?.data ? '현재 p95 미계측 · 지연 히스토그램 필요' : '선택한 기간의 p95 미확인';
+  }
+  const baselineError = reading?.data?.baselineError;
   let comparisonEmpty = '비교 가능한 경로에서 p95 증가 없음';
   if (baselineError) comparisonEmpty = `지난 7일 비교 조회 실패 · ${baselineError}`;
   else if (!valid.length) comparisonEmpty = currentEmpty;
@@ -328,7 +332,10 @@ function latencyCard(env, routes, range, detailed) {
   const pinned = env.pins.map(key => {
     if (byKey.has(key)) return byKey.get(key);
     const [method, path] = key.split(' ');
-    return {method, path, missing: true};
+    let missingReason = '선택한 기간의 관측 여부 미확인';
+    if (reading?.status === 'ok') missingReason = '이번 조회에서 미관측';
+    else if (reading?.data) missingReason = '마지막 성공 조회에서 미관측';
+    return {method, path, missingReason};
   });
   return note(`최근 ${windowLabel(range)} · 응답시간 p95`)
     + (pinned.length ? `<section class="dial-rank"><h4>고정한 API</h4>${routeList(env, pinned, 'latency', false)}</section>` : '')
@@ -548,7 +555,9 @@ export class Dashboard {
         ${note(Object.keys(env.sources).length ? '연결·설정에서 소스 상태와 표시할 카드를 확인하세요.' : '소스를 연결하고 수집 가능한 항목을 선택할 수 있습니다.')}
         ${button('dashboard-settings', '연결·설정', 'class="dial-button"')}
       </div>`}`;
-    if (restore) this.restoreFocus(restore, this.overview);
+    if (restore && !this.restoreFocus(restore, this.overview) && restore.action === 'pin') {
+      this.overview.querySelector('[data-card="latency"] .dial-card-title')?.focus({preventScroll: true});
+    }
     for (const fold of folds) {
       const next = this.overview.querySelector(`details[data-rank="${fold.dataset.rank}"]`);
       if (next) next.open = fold.open;
@@ -661,7 +670,10 @@ export class Dashboard {
       <div class="dial-peek-content">${this.cardContent(detail.id, demo, true)}</div>
     </div>`;
     dialog.querySelector('.dial-peek-scroll').scrollTop = scrollTop;
-    if (restore) this.restoreFocus(restore, dialog);
+    if (restore && !this.restoreFocus(restore, dialog)) {
+      const nextPin = restore.action === 'pin' && dialog.querySelector('[data-action="pin"]');
+      (nextPin || dialog.querySelector('[data-action="close-detail"]')).focus({preventScroll: true});
+    }
   }
 
   close(restore = true) {
@@ -704,6 +716,7 @@ export class Dashboard {
       !element.disabled
       && Object.entries(data).every(([key, value]) => key === 'className' ? element.className === value : element.dataset[key] === value));
     target?.focus({preventScroll: true});
+    return Boolean(target);
   }
 
   setExpanded(expanded) {
