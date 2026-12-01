@@ -275,17 +275,17 @@ function routeList(env, routes, mode, withPins) {
   return `<ul class="dial-route-list">${routes.map(route => {
     let value = '';
     if (mode === 'traffic') value = sampleCount(route.count);
-    if (mode === 'latency') value = apiObservation(route.samples, route.p95Ms);
+    if (mode === 'latency') value = route.missing ? '이번 조회에서 미관측' : apiObservation(route.samples, route.p95Ms);
     if (mode === 'change') value = `+${format(route.p95Ms - route.baselineP95Ms)} ms`;
-    const comparison = mode === 'latency' && withPins
+    const comparison = mode === 'latency' && withPins && !route.missing
       ? note(`평소 p95 ${apiObservation(route.baselineSamples, route.baselineP95Ms)}`) : '';
     return `<li><div class="dial-route-line">${routeName(route)}
-      <div class="dial-route-value">${value ? `<span>${escapeHtml(value)}</span>` : ''}${withPins ? pinButton(env, route) : ''}</div>
+      <div class="dial-route-value">${value ? `<span>${escapeHtml(value)}</span>` : ''}${withPins || route.missing ? pinButton(env, route) : ''}</div>
     </div>${comparison}</li>`;
   }).join('')}</ul>`;
 }
 
-function rankGroup(env, title, ranked, mode, detail) {
+function rankGroup(env, title, ranked, mode, detail, emptyMessage) {
   if (!detail && ranked.length > 1) {
     const leader = ranked[0];
     const first = mode === 'change' ? `+${format(leader.p95Ms - leader.baselineP95Ms)} ms`
@@ -294,22 +294,33 @@ function rankGroup(env, title, ranked, mode, detail) {
       <span class="dial-route-line">${routeName(leader)}<span>${escapeHtml(first)}</span></span></summary>
       ${routeList(env, ranked.slice(1), mode, false)}</details>`;
   }
-  return `<section class="dial-rank"><h4>${escapeHtml(title)}</h4>${routeList(env, ranked, mode, false)}</section>`;
+  return `<section class="dial-rank"><h4>${escapeHtml(title)}</h4>${ranked.length ? routeList(env, ranked, mode, false) : note(emptyMessage)}</section>`;
 }
 
 function latencyCard(env, routes, range, detailed) {
   const valid = routes.filter(route => route.samples >= 20 && route.p95Ms != null);
   const slow = [...valid].sort((left, right) => right.p95Ms - left.p95Ms || routeId(left).localeCompare(routeId(right))).slice(0, 5);
   const delta = route => route.p95Ms - route.baselineP95Ms;
-  const changed = valid.filter(route => route.baselineSamples >= 20 && route.baselineP95Ms != null && delta(route) > 0)
+  const comparable = valid.filter(route => route.baselineSamples >= 20 && route.baselineP95Ms != null);
+  const changed = comparable.filter(route => delta(route) > 0)
     .sort((left, right) => delta(right) - delta(left) || routeId(left).localeCompare(routeId(right))).slice(0, 5);
+  const currentEmpty = '현재 p95를 비교할 표본 부족 · 경로당 20건 이상 필요';
+  const baselineError = env.readings?.http?.data?.baselineError;
+  let comparisonEmpty = '비교 가능한 경로에서 p95 증가 없음';
+  if (baselineError) comparisonEmpty = `지난 7일 비교 조회 실패 · ${baselineError}`;
+  else if (!valid.length) comparisonEmpty = currentEmpty;
+  else if (!comparable.length) comparisonEmpty = '비교할 과거 표본 부족 · 경로당 20건 이상 필요';
   const byKey = new Map(routes.map(route => [routeId(route), route]));
-  const pinned = env.pins.map(key => byKey.get(key)).filter(Boolean);
+  const pinned = env.pins.map(key => {
+    if (byKey.has(key)) return byKey.get(key);
+    const [method, path] = key.split(' ');
+    return {method, path, missing: true};
+  });
   return note(`최근 ${windowLabel(range)} · 응답시간 p95`)
     + (pinned.length ? `<section class="dial-rank"><h4>고정한 API</h4>${routeList(env, pinned, 'latency', false)}</section>` : '')
     + `<div class="${detailed ? 'dial-rank-pair' : 'dial-rank-stack'}">
-      ${rankGroup(env, '평소 대비 p95 증가량 상위 5개', changed, 'change', detailed)}
-      ${rankGroup(env, '현재 p95 상위 5개', slow, 'latency', detailed)}
+      ${rankGroup(env, '평소 대비 p95 증가량 상위 5개', changed, 'change', detailed, comparisonEmpty)}
+      ${rankGroup(env, '현재 p95 상위 5개', slow, 'latency', detailed, currentEmpty)}
     </div>`
     + (detailed ? note('지난 7일 같은 시간대와 비교합니다. 각 비교 기간에 요청 표본이 20건 이상이어야 증가량 순위에 표시합니다.')
       + `<section class="dial-rank"><h4>전체 경로 · 고정 관리</h4>${routeList(env, routes, 'latency', true)}</section>` : '');
@@ -331,9 +342,7 @@ function apiCard(env, demo, id, range, detailed) {
   const scope = !demo && env.sources.http ? note(`HTTP 집계 범위 · ${labels.join(' · ') || '연결한 소스 전체'}`) : '';
   const status = sourceStatus(detailReading, 'HTTP 계측') + scope;
   if (id === 'latency') {
-    const baselineError = detailReading?.data?.baselineError;
-    return status + latencyCard(env, routes, range, detailed)
-      + (baselineError && detailed ? note(`지난 7일 비교 조회 실패 · ${baselineError}`) : '') + times;
+    return status + latencyCard(env, routes, range, detailed) + times;
   }
   const sorted = [...routes].sort((left, right) => (right.count ?? -1) - (left.count ?? -1));
   return status + note(`최근 ${windowLabel(range)} · 경로별 호출량`)

@@ -111,7 +111,7 @@ function hostSamples(url) {
   return vector(Object.entries(measures).map(([measure, value]) => [{ ...host, dial_measure: measure }, value]));
 }
 
-async function localSources(t) {
+async function localSources(t, httpReply = (url, response) => json(response, apiSamples(url))) {
   const upstream = process.env.PROJECT_DIAL_TEST_PROMETHEUS_URL;
   let offline = false;
   let hostEvaluationTime;
@@ -130,7 +130,7 @@ async function localSources(t) {
       return;
     }
     if (url.pathname.startsWith('/http/')) {
-      json(response, apiSamples(url));
+      httpReply(url, response);
       return;
     }
     if (!url.pathname.startsWith('/host/')) {
@@ -391,6 +391,52 @@ test('registers an empty repository, discovers real card capabilities, and resto
   assert.deepEqual(await cardOrder(page), ['latency', 'routes', 'traffic', 'host']);
   await expectText(card(page, 'host'), /37[.,]5\s*%/);
   assert.deepEqual(errors, []);
+});
+
+test('keeps missing pins actionable and explains empty latency rankings', async t => {
+  let route = '/orders';
+  let baseline = 'higher';
+  let onlyEmpty = false;
+  const sources = await localSources(t, (url, response) => {
+    const body = apiSamples(url);
+    if (url.pathname.endsWith('/query_range')) {
+      if (baseline === 'offline') return json(response, {}, 503);
+      if (baseline === 'empty') body.data.result = [];
+      for (const row of body.data.result) {
+        if (row.metric.le === '0.1') row.values = row.values.map(([time]) => [time, '0']);
+      }
+    }
+    if (onlyEmpty) body.data.result = body.data.result.filter(row => row.metric.route === '/empty');
+    for (const row of body.data.result) if (row.metric.route === '/orders') row.metric.route = route;
+    json(response, body);
+  });
+  const { page } = await launch(await sandbox(t));
+  await openRepositoryForm(page, 'latency');
+  await page.getByTestId('http-url').fill(sources.origin + '/http');
+  await page.getByTestId('sources-check').click();
+  await page.getByTestId('save-repo').click();
+  const latency = card(page, 'latency');
+  await expectText(latency, '비교 가능한 경로에서 p95 증가 없음');
+  await latency.locator('h3 button').click();
+  await page.getByRole('button', { name: 'GET /orders 고정', exact: true }).click();
+  await page.keyboard.press('Escape');
+
+  baseline = 'empty';
+  await page.getByTestId('refresh').click();
+  await expectText(latency, '비교할 과거 표본 부족');
+  baseline = 'offline';
+  route = '/invoices';
+  await page.getByTestId('refresh').click();
+  await expectText(latency, /비교 조회 실패.*503/);
+  await expectText(latency, /고정한 API.*GET.*\/orders.*이번 조회에서 미관측/s);
+  await latency.locator('h3 button').click();
+  await detail(page, 'latency').getByRole('button', { name: 'GET /orders 고정 해제', exact: true }).click();
+  assert.equal(await detail(page, 'latency').getByText('/orders', { exact: true }).count(), 0);
+  await page.keyboard.press('Escape');
+  baseline = 'empty';
+  onlyEmpty = true;
+  await page.getByTestId('refresh').click();
+  await expectText(latency, '현재 p95를 비교할 표본 부족');
 });
 
 async function waitForFullscreen(app, value) {
