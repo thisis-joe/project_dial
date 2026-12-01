@@ -290,7 +290,7 @@ function rankGroup(env, title, ranked, mode, detail, emptyMessage) {
     const leader = ranked[0];
     const first = mode === 'change' ? `+${format(leader.p95Ms - leader.baselineP95Ms)} ms`
       : apiObservation(leader.samples, leader.p95Ms);
-    return `<details class="dial-rank-fold"><summary><span>${escapeHtml(title)} <small>${ranked.length}개</small></span>
+    return `<details class="dial-rank-fold" data-rank="${mode}"><summary><span>${escapeHtml(title)} <small>${ranked.length}개</small></span>
       <span class="dial-route-line">${routeName(leader)}<span>${escapeHtml(first)}</span></span></summary>
       ${routeList(env, ranked.slice(1), mode, false)}</details>`;
   }
@@ -495,7 +495,8 @@ export class Dashboard {
   }
 
   render(env, repo, range) {
-    if (this.repo && (repo?.id !== this.repo.id || repo?.name !== this.repo.name || env?.name !== this.env?.name)) {
+    const contextChanged = this.repo && (repo?.id !== this.repo.id || repo?.name !== this.repo.name || env?.name !== this.env?.name);
+    if (contextChanged) {
       this.deferredRestore?.abort();
       this.close(false);
       this.editing = false;
@@ -503,7 +504,7 @@ export class Dashboard {
     this.env = env;
     this.repo = repo;
     this.range = range;
-    this.renderOverview();
+    this.renderOverview(!contextChanged);
     if (this.detail) this.renderDetail();
   }
 
@@ -511,7 +512,7 @@ export class Dashboard {
     this.live.textContent = message;
   }
 
-  renderOverview() {
+  renderOverview(keepRanks = true) {
     if (!this.env || !this.repo) {
       this.overview.innerHTML = '';
       return;
@@ -519,9 +520,10 @@ export class Dashboard {
     const {env, repo} = this;
     const demo = fixtureFor(repo, env);
     const cards = env.cards.filter(id => cardById.has(id) && !env.hidden.includes(id));
-    const oldButton = document.activeElement;
-    const restore = oldButton instanceof HTMLButtonElement && this.overview.contains(oldButton)
-      ? {...oldButton.dataset, className: oldButton.className} : null;
+    const folds = keepRanks ? this.overview.querySelectorAll('details[data-rank]') : [];
+    const focused = document.activeElement;
+    const restore = focused instanceof HTMLButtonElement && this.overview.contains(focused)
+      ? {...focused.dataset, className: focused.className} : null;
     this.overview.innerHTML = `<div class="dial-board-head">
       <h2>운영 항목</h2>
       ${button('toggle-layout', this.editing ? '완료' : '항목 편집', `class="dial-button" aria-pressed="${this.editing}"`)}
@@ -533,6 +535,14 @@ export class Dashboard {
         ${button('dashboard-settings', '연결·설정', 'class="dial-button"')}
       </div>`}`;
     if (restore) this.restoreFocus(restore, this.overview);
+    for (const fold of folds) {
+      const next = this.overview.querySelector(`details[data-rank="${fold.dataset.rank}"]`);
+      if (next) next.open = fold.open;
+      if (fold.contains(focused)) {
+        const target = next?.querySelector('summary') ?? this.overview.querySelector('[data-card="latency"] .dial-card-title');
+        target?.focus({preventScroll: true});
+      }
+    }
   }
 
   layoutEditor(cards) {

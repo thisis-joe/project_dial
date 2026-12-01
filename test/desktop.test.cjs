@@ -447,6 +447,44 @@ async function waitForFullscreen(app, value) {
   assert.fail(`native fullscreen did not turn ${value ? 'on' : 'off'}`);
 }
 
+test('preserves expanded latency rankings and keyboard focus across refreshes', async t => {
+  let includeSecond = true;
+  const sources = await localSources(t, (url, response) => {
+    const body = apiSamples(url);
+    if (includeSecond) {
+      const other = body.data.result.filter(row => row.metric.route === '/orders')
+        .map(row => ({ ...row, metric: { ...row.metric, route: '/items' } }));
+      body.data.result.push(...other);
+    }
+    json(response, body);
+  });
+  const { page } = await launch(await sandbox(t));
+  await page.clock.install();
+  await page.reload();
+  await openRepositoryForm(page, 'rankings');
+  await page.getByTestId('http-url').fill(sources.origin + '/http');
+  await page.getByTestId('sources-check').click();
+  await page.getByTestId('save-repo').click();
+  await page.locator('#setup').waitFor({ state: 'hidden' });
+  const latency = card(page, 'latency');
+  const summary = latency.locator('summary').filter({ hasText: '현재 p95' });
+  await summary.focus();
+  await summary.press('Enter');
+  const previous = await summary.elementHandle();
+  await page.clock.fastForward(60_000);
+  await page.waitForFunction(element => !element.isConnected, previous);
+  assert.equal(await summary.evaluate(el => el.parentElement.open && el === document.activeElement), true);
+  await page.getByTestId('refresh').click();
+  await waitForRefresh(page);
+  assert.equal(await summary.evaluate(el => el.parentElement.open), true);
+
+  includeSecond = false;
+  await summary.focus();
+  await page.clock.fastForward(60_000);
+  await summary.waitFor({ state: 'detached' });
+  assert.equal(await latency.locator('h3 button').evaluate(el => el === document.activeElement), true);
+});
+
 async function exposedButtonPoint(button, overlay) {
   const buttonRect = await button.boundingBox();
   const overlayRect = await overlay.boundingBox();
