@@ -6,7 +6,8 @@
   "main": "src/main/index.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/sources.test.cjs"
+    "test": "node --test test/sources.test.cjs",
+    "test:desktop": "node --test test/desktop.test.cjs"
   },
   "dependencies": {
     "yaml": "2.9.1"
