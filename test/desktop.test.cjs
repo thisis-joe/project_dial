@@ -117,6 +117,16 @@ async function localSources(t, httpReply = (url, response) => json(response, api
   let hostEvaluationTime;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname.startsWith('/fleet/')) {
+      const samples = [
+        ['a-ram', 'total', 1000], ['a-ram', 'available', 100],
+        ['middle', 'cpu', 10], ['middle', 'total', 1000], ['middle', 'available', 900],
+        ['z-cpu', 'cpu', 99],
+      ];
+      json(response, url.pathname.endsWith('/query_range') ? { status: 'success', data: { resultType: 'matrix', result: [] } }
+        : vector(samples.map(([instance, dial_measure, value]) => [{ job: 'node', instance, dial_measure }, value])));
+      return;
+    }
     if (url.pathname === '/openapi.json') {
       json(response, {
         openapi: '3.1.0',
@@ -254,6 +264,21 @@ test('rechecking first-connection suggestions respects deselection and removed s
     assert.equal(await select(page, 'routes').isChecked(), false);
     await page.getByTestId('save-repo').click();
   }
+});
+
+test('shows the highest CPU and RAM with their respective hosts', async t => {
+  const sources = await localSources(t);
+  const { page } = await launch(await sandbox(t));
+  await openRepositoryForm(page, 'fleet');
+  await page.getByTestId('prometheus-url').fill(sources.origin + '/fleet');
+  await page.getByTestId('sources-check').click();
+  await page.getByTestId('save-repo').click();
+  const host = card(page, 'host');
+  const stats = host.locator('.dial-stat');
+  await expectText(stats, /99%.*CPU.*z-cpu/s);
+  await expectText(stats, /90%.*RAM.*a-ram/s);
+  await host.locator('h3 button').click();
+  await expectText(detail(page, 'host'), /a-ram.*z-cpu/s);
 });
 
 test('registers an empty repository, discovers real card capabilities, and restores choices', { timeout: 90_000 }, async t => {
