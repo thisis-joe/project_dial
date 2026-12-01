@@ -195,9 +195,10 @@ export class Setup {
     } else if (target.name === 'environment') {
       draft.env.name = target.value;
     } else if (target.name === 'cards') {
-      draft.suggestCards = false;
       draft.cards = draft.cards.filter((id) => id !== target.value);
+      draft.env.hidden = draft.env.hidden.filter((id) => id !== target.value);
       if (target.checked) draft.cards.push(target.value);
+      else draft.env.hidden.push(target.value);
     } else {
       const [kind, fieldName] = target.name?.split('-') ?? [];
       if (SOURCE_KINDS.includes(kind) && fieldName) {
@@ -288,7 +289,8 @@ export class Setup {
     }
     if (draft.suggestCards) {
       const env = viewEnvironment(draft.env, draft.range);
-      draft.cards = CATALOG.filter(({ id }) => !cardAvailability(this.dashboardRepo(), env, id)).map(({ id }) => id);
+      const repo = this.dashboardRepo();
+      draft.cards = CATALOG.filter(({ id }) => !env.hidden.includes(id) && !cardAvailability(repo, env, id)).map(({ id }) => id);
     }
     draft.step = 'cards';
     this.render();

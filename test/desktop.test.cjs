@@ -230,6 +230,32 @@ async function checkRawHost(t, time) {
   t.diagnostic(`Prometheus evaluation ${new Date(Number(time) * 1000).toISOString()}, CPU ${cpu.toFixed(2)}%, RAM total ${total}, available ${available}, used ${total - available} bytes (37.5%)`);
 }
 
+test('rechecking first-connection suggestions respects deselection and removed sources', async t => {
+  const sources = await localSources(t);
+  const { page } = await launch(await sandbox(t));
+  await openRepositoryForm(page, 'first-connection');
+  await page.getByTestId('http-url').fill(sources.origin + '/http');
+  await page.getByTestId('openapi-url').fill(sources.origin + '/openapi.json');
+  await page.getByTestId('sources-check').click();
+  await select(page, 'routes').uncheck();
+  await page.getByRole('button', { name: '연결 수정' }).click();
+  await page.getByTestId('http-url').fill('');
+  await page.getByTestId('sources-check').click();
+  await expectVisible(select(page, 'routes'));
+  assert.equal(await page.locator('#setup input:checked').count(), 0);
+  await page.getByTestId('save-repo').click();
+  await expectText(page.locator('#dashboard'), '표시할 운영 항목이 없습니다');
+
+  for (const url of ['', sources.origin + '/openapi.json']) {
+    await page.getByTestId('settings').click();
+    await page.getByTestId('openapi-url').fill(url);
+    await page.getByTestId('sources-check').click();
+    await expectVisible(select(page, 'routes'));
+    assert.equal(await select(page, 'routes').isChecked(), false);
+    await page.getByTestId('save-repo').click();
+  }
+});
+
 test('registers an empty repository, discovers real card capabilities, and restores choices', { timeout: 90_000 }, async t => {
   const sources = await localSources(t);
   const profile = await sandbox(t);
