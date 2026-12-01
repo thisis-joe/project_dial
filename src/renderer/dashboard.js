@@ -181,12 +181,26 @@ function hostTrend(trend, range) {
     ${note(`실선 CPU · 점선 RAM${gap ? ' · 비어 있는 구간은 표본 없음' : ''}`)}`;
 }
 
+function peakHostStat(hosts, label, usage) {
+  let peak = null;
+  let name = '';
+  for (const host of hosts) {
+    const value = usage(host);
+    if (value != null && (peak === null || value > peak)) {
+      peak = value;
+      name = `${host.instance} · ${host.job}`;
+    }
+  }
+  return stat(percent(peak), name ? `${label} 최고 · ${name}` : `${label} 최고`);
+}
+
 function hostCard(env, demo, range, detailed) {
   const reading = env.readings?.prometheus;
   const data = demo ? {hosts: [demo.host], observedAt: demo.host.observedAt} : reading?.data;
   const hosts = data?.hosts ?? [];
-  const shown = detailed ? hosts : hosts.slice(0, 1);
-  const content = shown.map(host => {
+  const content = !detailed && hosts.length > 1 ? `<div class="dial-stats">
+    ${peakHostStat(hosts, 'CPU', host => host.cpuPercent)}
+    ${peakHostStat(hosts, 'RAM', host => host.memory?.percent)}</div>` : hosts.map(host => {
     const memory = host.memory;
     return `<section class="dial-host">
       <h4>${escapeHtml(host.instance)} ${detailed && host.job ? `<span>· ${escapeHtml(host.job)}</span>` : ''}</h4>
