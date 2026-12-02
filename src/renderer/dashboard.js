@@ -1,15 +1,15 @@
 import { escapeHtml } from './model.js';
 
 export const CATALOG = [
-  {id: 'workers', title: '실행 단위', description: '배포 그룹과 서비스, 복제본'},
-  {id: 'release', title: '빌드와 운영 버전', description: '최근 CI 결과와 확인된 실배포'},
-  {id: 'latency', title: 'API 응답시간', description: '고정 경로, p95 증가량과 현재 순위'},
-  {id: 'host', title: '호스트 자원', description: '호스트별 CPU와 RAM'},
+  {id: 'workers', title: '워커 상태', description: '실행 중인 워커 수, 메모리 사용량과 재시작 횟수'},
+  {id: 'release', title: '빌드와 운영 버전', description: '최근 빌드 결과와 현재 배포된 버전'},
+  {id: 'latency', title: 'API 응답시간', description: '응답이 느리거나 평소보다 느려진 경로'},
+  {id: 'host', title: '서버 자원', description: '서버별 CPU·메모리 사용률'},
   {id: 'traffic', title: 'API 호출량', description: '메서드·경로별 요청 수'},
-  {id: 'memory', title: '컨테이너 메모리', description: '현재 사용량, 관측 피크, 설정 상한'},
-  {id: 'changes', title: '마지막 확인 이후', description: '저장소와 환경별 변화'},
+  {id: 'memory', title: '컨테이너 메모리', description: '현재 사용량과 기간 중 최고 사용량, 메모리 한도'},
+  {id: 'changes', title: '변경 기록', description: '마지막 확인 이후의 배포와 오류 등'},
   {id: 'logs', title: '오류 로그', description: '같은 환경의 최근 오류 기록'},
-  {id: 'routes', title: 'API 경로', description: '발견한 HTTP 메서드와 경로 템플릿'},
+  {id: 'routes', title: 'API 경로', description: 'HTTP 메서드와 경로 목록'},
 ];
 
 const cardById = new Map(CATALOG.map(card => [card.id, card]));
@@ -75,8 +75,8 @@ const timestamp = new Intl.DateTimeFormat('ko-KR', {
 const format = value => formatting.format(value);
 const formatTime = value => value ? `${timestamp.format(new Date(value))} KST` : '미확인';
 const bytes = value => value >= 1024 ** 3 ? `${format(value / 1024 ** 3)} GiB` : `${format(value / 1024 ** 2)} MiB`;
-const percent = value => value === null || value === undefined ? '미계측' : `${format(value)}%`;
-const sampleCount = value => value === null || value === undefined ? '미계측' : `${format(value)}건`;
+const percent = value => value == null ? '측정값 없음' : `${format(value)}%`;
+const sampleCount = value => value == null ? '측정값 없음' : `${format(value)}건`;
 const windowLabel = range => range === 'day' ? '24시간' : '1시간';
 const note = value => `<p class="dial-note">${escapeHtml(value)}</p>`;
 const stat = (value, label) => `<div class="dial-stat"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div>`;
@@ -88,7 +88,7 @@ const rows = pairs => `<dl class="dial-rows">${pairs.map(([label, value]) =>
 const sourceTypes = {
   prometheus: 'Prometheus',
   openapi: 'OpenAPI',
-  http: 'HTTP 계측',
+  http: 'API 지표용 Prometheus',
 };
 
 function fixtureFor(repo, env) {
@@ -112,16 +112,16 @@ export function cardAvailability(repo, env, id) {
     case 'release':
     case 'memory':
     case 'changes': return demo ? '' : '예시에서만 제공';
-    case 'host': return demo || readings.prometheus?.data?.hosts?.length ? '' : sourceReason(env, 'prometheus', '호스트 CPU·RAM 시계열 미제공');
+    case 'host': return demo || readings.prometheus?.data?.hosts?.length ? '' : sourceReason(env, 'prometheus', '서버 CPU·메모리 측정값 없음');
     case 'routes':
       return demo || routes.length || readings.openapi?.data?.routes?.length
         ? '' : sourceReason(env, 'openapi', '발견한 API 경로 없음');
     case 'traffic':
       return demo || routes.some(route => route.count != null)
-        ? '' : sourceReason(env, 'http', '요청 수 계측 미제공');
+        ? '' : sourceReason(env, 'http', '요청 수 측정값 없음');
     case 'latency':
       return demo || routes.some(route => route.samples != null)
-        ? '' : sourceReason(env, 'http', '요청 지연 히스토그램 미제공');
+        ? '' : sourceReason(env, 'http', '응답시간 히스토그램 없음');
     default: return '지원 항목 없음';
   }
 }
@@ -166,8 +166,8 @@ function hostTrend(trend, range) {
   const first = formatTime(trend.at(0).observedAt);
   const last = formatTime(trend.at(-1).observedAt);
   const gap = trend.some(point => point.cpuPercent == null || point.memoryPercent == null);
-  return `<h4>최근 ${windowLabel(range)} 호스트 사용률 추이</h4>
-    <figure class="dial-chart" aria-label="CPU와 RAM 사용률, ${escapeHtml(first)}부터 ${escapeHtml(last)}까지">
+  return `<h4>최근 ${windowLabel(range)} 사용률 변화</h4>
+    <figure class="dial-chart" aria-label="CPU와 메모리 사용률, ${escapeHtml(first)}부터 ${escapeHtml(last)}까지">
       <div class="dial-chart-y" aria-hidden="true"><span>100%</span><span>50%</span><span>0%</span></div>
       <svg viewBox="0 0 800 100" preserveAspectRatio="none" aria-hidden="true">
         <line class="dial-chart-grid" x1="0" x2="800" y1=".5" y2=".5"/>
@@ -178,7 +178,7 @@ function hostTrend(trend, range) {
       </svg>
       <div class="dial-chart-x" aria-hidden="true"><span>${escapeHtml(first)}</span><span>${escapeHtml(last)}</span></div>
     </figure>
-    ${note(`실선 CPU · 점선 RAM${gap ? ' · 비어 있는 구간은 표본 없음' : ''}`)}`;
+    ${note(`실선 CPU · 점선 메모리${gap ? ' · 빈 구간은 측정값 없음' : ''}`)}`;
 }
 
 function peakHostStat(hosts, label, usage) {
@@ -188,35 +188,34 @@ function peakHostStat(hosts, label, usage) {
     const value = usage(host);
     if (value != null && (peak === null || value > peak)) {
       peak = value;
-      name = `${host.instance} · ${host.job}`;
+      name = `${host.instance} · job=${host.job}`;
     }
   }
-  return stat(percent(peak), name ? `${label} 최고 · ${name}` : `${label} 최고`);
+  return stat(percent(peak), name ? `${label} · ${name}` : label);
 }
 
 function hostCard(env, demo, range, detailed) {
   const reading = env.readings?.prometheus;
   const data = demo ? {hosts: [demo.host], observedAt: demo.host.observedAt} : reading?.data;
   const hosts = data?.hosts ?? [];
-  const content = !detailed && hosts.length > 1 ? `<div class="dial-stats">
+  const content = !detailed && hosts.length > 1 ? `${note(`서버 ${hosts.length}대 중 최근 사용률이 가장 높은 곳`)}<div class="dial-stats">
     ${peakHostStat(hosts, 'CPU', host => host.cpuPercent)}
-    ${peakHostStat(hosts, 'RAM', host => host.memory?.percent)}</div>` : hosts.map(host => {
+    ${peakHostStat(hosts, '메모리', host => host.memory?.percent)}</div>` : hosts.map(host => {
     const memory = host.memory;
     return `<section class="dial-host">
       <h4>${escapeHtml(host.instance)} ${detailed && host.job ? `<span>· ${escapeHtml(host.job)}</span>` : ''}</h4>
       <div class="dial-stats">${stat(percent(host.cpuPercent), 'CPU 사용률')}
-        ${stat(memory ? percent(memory.percent) : '미계측', 'RAM 사용률')}</div>
-      ${memory ? note(`RAM ${bytes(memory.usedBytes)} / ${bytes(memory.totalBytes)}`) : ''}
-      ${detailed ? note(`관측 ${formatTime(host.observedAt)}`) + hostTrend(host.trend, range) : ''}
+        ${stat(percent(memory?.percent), '메모리 사용률')}</div>
+      ${memory ? note(`메모리 ${bytes(memory.totalBytes)} 중 ${bytes(memory.usedBytes)} 사용`) : ''}
+      ${detailed ? note(`측정 시각 ${formatTime(host.observedAt)}`) + hostTrend(host.trend, range) : ''}
     </section>`;
   }).join('');
   const source = detailed && data?.sourceUrl ? button('open-source', 'Prometheus 원본 열기 ↗', 'class="dial-text-button" data-id="prometheus"') : '';
   return sourceStatus(reading, 'Prometheus', detailed) + content
-    + (!hosts.length ? note('호스트 시계열을 확인할 수 없습니다.') : '')
-    + (!detailed && hosts.length > 1 ? note(`호스트 ${hosts.length}개`) : '')
-    + (!demo ? note('컨테이너 소속 저장소 미확인') : '')
+    + (!hosts.length ? note('서버 사용률을 확인할 수 없습니다.') : '')
+    + (!demo && hosts.length ? note('저장소별 사용량은 구분할 수 없습니다.') : '')
     + (detailed && !demo ? sourceTimes(reading, data?.observedAt) : '')
-    + (detailed && data?.trendError ? note(`호스트 추이 조회 실패 · ${data.trendError}`) : '')
+    + (detailed && data?.trendError ? note(`사용률 그래프를 불러오지 못했습니다 · ${data.trendError}`) : '')
     + (detailed && !demo ? button('refresh', '다시 조회', 'class="dial-button"') + source : '');
 }
 
@@ -238,15 +237,15 @@ function memoryCard(demo, range, detailed) {
   const [peak, peakAt] = demo.memory[range === 'day' ? 'day' : 'hour'];
   const limitValue = limit ? `${format(limit)} MiB` : '미설정';
   const content = `<div class="dial-stats">
-    ${stat(`${format(used)} MiB`, `${name} 현재`)}
-    ${stat(`${format(peak)} MiB`, `관측 피크 · ${peakAt}`)}
-  </div>${note(`설정 상한 ${limitValue} · 최근 ${windowLabel(range)}`)}`;
+    ${stat(`${format(used)} MiB`, `${name} 현재 사용량`)}
+    ${stat(`${format(peak)} MiB`, `최근 ${windowLabel(range)} 최고 · ${peakAt}`)}
+  </div>${note(`메모리 한도 ${limitValue}`)}`;
   if (!detailed) return content;
-  return content + rows([['상한 중 현재 사용', limit ? percent(used / limit * 100) : '미설정'],
-    ['상한 중 관측 피크', limit ? percent(peak / limit * 100) : '미설정'],
-    ['호스트 전체 용량 중 사용', `${format(used / (demo.host.memory.totalBytes / 1024 ** 2) * 100)}%`],
-    ['호스트 사용량 중 비중', `${format(used / (demo.host.memory.usedBytes / 1024 ** 2) * 100)}%`]])
-    + (demo.logs ? cardLink('logs', '피크 전후 오류 보기 →') : note('오류 로그 미연결'));
+  return content + rows([['한도 대비 현재 사용량', limit ? percent(used / limit * 100) : '한도 없음'],
+    ['한도 대비 최고 사용량', limit ? percent(peak / limit * 100) : '한도 없음'],
+    ['서버 메모리 전체 용량 대비', `${format(used / (demo.host.memory.totalBytes / 1024 ** 2) * 100)}%`],
+    ['서버에서 사용 중인 메모리 대비', `${format(used / (demo.host.memory.usedBytes / 1024 ** 2) * 100)}%`]])
+    + (demo.logs ? cardLink('logs', '최고 사용 시각 전후의 오류 보기 →') : note('연결된 오류 로그 없음'));
 }
 
 function routeId(route) {
@@ -278,10 +277,10 @@ function pinButton(env, route) {
 }
 
 function apiObservation(samples, p95) {
-  if (samples == null) return '미계측';
-  if (!samples) return '표본 없음 · 0건';
-  if (samples < 20) return `표본 부족 · ${sampleCount(samples)}`;
-  return p95 == null ? `p95 미제공 · ${sampleCount(samples)}` : `${format(p95)} ms · ${sampleCount(samples)}`;
+  if (samples == null) return '응답시간 측정값 없음';
+  if (!samples) return '측정된 요청 0건';
+  if (samples < 20) return `${sampleCount(samples)} 측정 · 20건부터 표시`;
+  return p95 == null ? `${sampleCount(samples)} 측정 · p95 값 없음` : `${format(p95)} ms · ${sampleCount(samples)}`;
 }
 
 function routeList(env, routes, mode, withPins) {
@@ -291,8 +290,8 @@ function routeList(env, routes, mode, withPins) {
     if (mode === 'traffic') value = sampleCount(route.count);
     if (mode === 'latency') value = route.missingReason ?? apiObservation(route.samples, route.p95Ms);
     if (mode === 'change') value = `+${format(route.p95Ms - route.baselineP95Ms)} ms`;
-    const comparison = mode === 'latency' && withPins && !route.missingReason
-      ? note(`평소 p95 ${apiObservation(route.baselineSamples, route.baselineP95Ms)}`) : '';
+    const comparison = mode === 'latency' && withPins && !route.missingReason && !env.readings?.http?.data?.baselineError
+      ? note(`평소 · ${apiObservation(route.baselineSamples, route.baselineP95Ms)}`) : '';
     return `<li><div class="dial-route-line">${routeName(route)}
       <div class="dial-route-value">${value ? `<span>${escapeHtml(value)}</span>` : ''}${withPins || route.missingReason ? pinButton(env, route) : ''}</div>
     </div>${comparison}</li>`;
@@ -300,7 +299,7 @@ function routeList(env, routes, mode, withPins) {
 }
 
 function rankGroup(env, label, ranked, mode, detail, emptyMessage) {
-  const title = ranked.length ? `${label} 상위 ${ranked.length}개` : label;
+  const title = ranked.length ? `${label} · 상위 ${ranked.length}개` : label;
   if (!detail && ranked.length > 1) {
     const leader = ranked[0];
     const first = mode === 'change' ? `+${format(leader.p95Ms - leader.baselineP95Ms)} ms`
@@ -320,39 +319,40 @@ function latencyCard(env, routes, detailed) {
   const changed = comparable.filter(route => delta(route) > 0)
     .sort((left, right) => delta(right) - delta(left) || routeId(left).localeCompare(routeId(right))).slice(0, 5);
   const reading = env.readings?.http;
-  let currentEmpty = '현재 p95 표본 부족 · 경로당 20건 이상 필요';
+  let currentEmpty = '순위를 보려면 경로당 측정된 요청이 20건 이상 필요합니다.';
   if (!routes.some(route => route.samples != null)) {
-    currentEmpty = reading?.data ? '현재 p95 미계측 · 지연 히스토그램 필요' : '선택한 기간의 p95 미확인';
+    currentEmpty = reading?.data ? '응답시간 측정값이 없습니다. Prometheus의 응답시간 히스토그램을 확인하세요.' : '이 기간의 응답시간을 확인할 수 없습니다.';
   }
   const baselineError = reading?.data?.baselineError;
-  let comparisonEmpty = '비교 가능한 경로에서 p95 증가 없음';
-  if (baselineError) comparisonEmpty = `지난 7일 비교 조회 실패 · ${baselineError}`;
+  let comparisonEmpty = '비교 가능한 경로 중 느려진 곳이 없습니다.';
+  if (baselineError) comparisonEmpty = `지난 7일 응답시간을 불러오지 못했습니다. ${baselineError}`;
   else if (!valid.length) comparisonEmpty = currentEmpty;
-  else if (!comparable.length) comparisonEmpty = '비교할 과거 표본 부족 · 경로당 20건 이상 필요';
+  else if (!comparable.length) comparisonEmpty = '비교하려면 지난 7일 같은 시간대에도 경로당 측정된 요청이 20건 이상 필요합니다.';
   const byKey = new Map(routes.map(route => [routeId(route), route]));
   const pinned = env.pins.map(key => {
     if (byKey.has(key)) return byKey.get(key);
     const [method, path] = key.split(' ');
-    let missingReason = '선택한 기간의 관측 여부 미확인';
-    if (reading?.status === 'ok') missingReason = '이번 조회에서 미관측';
-    else if (reading?.data) missingReason = '마지막 성공 조회에서 미관측';
+    let missingReason = '이 기간의 경로 기록을 확인할 수 없음';
+    if (reading?.status === 'ok') missingReason = '이번 조회 결과에 없는 경로';
+    else if (reading?.data) missingReason = '마지막으로 불러온 결과에 없는 경로';
     return {method, path, missingReason};
   });
   const ranks = !valid.length && comparisonEmpty === currentEmpty ? note(currentEmpty)
     : `<div class="${detailed ? 'dial-rank-pair' : 'dial-rank-stack'}">
-      ${rankGroup(env, '평소 대비 p95 증가량', changed, 'change', detailed, comparisonEmpty)}
-      ${rankGroup(env, '현재 p95', slow, 'latency', detailed, currentEmpty)}
+      ${rankGroup(env, '평소보다 느려진 경로', changed, 'change', detailed, comparisonEmpty)}
+      ${rankGroup(env, '현재 응답이 느린 경로', slow, 'latency', detailed, currentEmpty)}
     </div>`;
-  return (pinned.length ? `<section class="dial-rank"><h4>고정한 API · p95</h4>${routeList(env, pinned, 'latency', false)}</section>` : '')
+  return note('응답시간은 p95 기준입니다. 300 ms라면 요청의 약 95%가 0.3초 안에 끝납니다.')
+    + (pinned.length ? `<section class="dial-rank"><h4>고정한 경로</h4>${routeList(env, pinned, 'latency', false)}</section>` : '')
     + ranks
-    + (detailed ? note('순위는 최대 5개. 증가량은 현재와 지난 7일 같은 시간대에 각각 표본 20건 이상일 때 계산합니다.')
-      + `<section class="dial-rank"><h4>전체 경로 · 고정 관리</h4>${routeList(env, routes, 'latency', true)}</section>` : '');
+    + (detailed ? note('순위는 최대 5개입니다. 평소와 비교하려면 이번 기간과 지난 7일 같은 시간대에 각각 20건 이상 측정돼야 합니다.')
+      + `<section class="dial-rank"><h4>전체 경로</h4>${routeList(env, routes, 'latency', true)}</section>` : '');
 }
 
 function httpScope(config) {
   if (!config) return '';
   const labels = ['job', 'instance'].filter(key => config[key]).map(key => `${key}=${config[key]}`);
-  return `HTTP 집계 범위 · ${labels.join(' · ') || '연결한 소스 전체'}`;
+  return `API 요청 집계 범위 · ${labels.join(' · ') || '연결한 Prometheus 전체'}`;
 }
 
 function apiCard(env, demo, id, range, detailed) {
@@ -367,7 +367,7 @@ function apiCard(env, demo, id, range, detailed) {
       + routeList(env, detailed ? routes : routes.slice(0, 4), 'routes', detailed) + times;
   }
   const context = detailed ? note([`최근 ${windowLabel(range)}`, !demo && httpScope(env.sources.http)].filter(Boolean).join(' · ')) : '';
-  const status = sourceStatus(detailReading, 'HTTP 계측', detailed) + context;
+  const status = sourceStatus(detailReading, 'API 요청', detailed) + context;
   if (id === 'latency') {
     return status + latencyCard(env, routes, detailed) + times;
   }
@@ -376,23 +376,23 @@ function apiCard(env, demo, id, range, detailed) {
 }
 
 function logsCard(demo, range, detailed, context) {
-  if (context?.from === 'workers') return note(`${context.worker} · 최근 ${windowLabel(context.workerRange)} 오류 로그 미계측`);
+  if (context?.from === 'workers') return note(`${context.worker} · 최근 ${windowLabel(context.workerRange)} 오류 로그를 수집하지 않았습니다.`);
   const limit = context?.from === 'memory' ? demo.memory[range][1] : null;
   const minuteOfDay = clock => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
   const logs = demo.logs.filter(([time]) => limit ? Math.abs(minuteOfDay(time) - minuteOfDay(limit)) <= 10
     : range === 'day' || time >= '14:00');
   const count = logs.reduce((total, [, , n]) => total + n, 0);
-  return stat(sampleCount(count), limit ? `메모리 피크 ${limit} 전후 10분` : `최근 ${windowLabel(range)} 오류`)
+  return stat(sampleCount(count), limit ? `메모리 최고 사용 시각(${limit}) 전후 10분 오류` : `최근 ${windowLabel(range)} 오류`)
     + (detailed ? rows(logs.map(([time, name, n]) => [time, `${name} · ${sampleCount(n)}`])) : note(logs[0]?.[1] ?? '오류 없음'));
 }
 
 function changesCard(env, demo, detailed) {
   const checkedAt = env.checkedAt;
   const latest = checkedAt ? demo.events.filter(([time]) => new Date(`${DEMO_DAY}T${time}:00+09:00`) > new Date(checkedAt)) : [];
-  return note(checkedAt ? `확인 기준 ${formatTime(checkedAt)} · 변화 ${sampleCount(latest.length)}` : '확인 기준 없음')
+  return note(checkedAt ? `마지막 확인 ${formatTime(checkedAt)} · 새 기록 ${sampleCount(latest.length)}` : '아직 확인한 기록이 없습니다.')
     + (detailed ? rows(latest.map(([time, label]) => [time, label])) : '')
     + (detailed && !checkedAt ? `<h4>최근 기록</h4>${rows(demo.events.map(([time, label]) => [time, label]))}` : '')
-    + button('mark-checked', '확인 완료', 'class="dial-button"');
+    + button('mark-checked', '여기까지 확인', 'class="dial-button"');
 }
 
 function workerRestarts(env) {
@@ -404,13 +404,13 @@ function workerCard(env, pulse) {
   const event = `workers:restart:${restarts}`;
   const muted = env.muted.includes('workers');
   const openNotice = !muted && !env.dismissed.includes(event);
-  return `<div class="dial-stats">${stat('3개', 'worker 실행 중')}${stat('1.8 GiB', '워커 메모리 합계')}</div>
+  return `<div class="dial-stats">${stat('3개', '실행 중인 워커')}${stat('1.8 GiB', '워커 메모리 합계')}</div>
     <button type="button" class="dial-warning" data-action="detail" data-id="workers">
-      <span aria-hidden="true">!</span><span>1개가 메모리 상한의 <strong>96%</strong></span><span aria-hidden="true">→</span>
+      <span aria-hidden="true">!</span><span>${SIMULATED_WORKER}가 메모리 한도의 <strong>96%</strong> 사용</span><span aria-hidden="true">→</span>
     </button>
     ${openNotice ? `<div class="dial-notice${pulse ? ' dial-pulse' : ''}">
       <span class="dial-notice-mark" aria-hidden="true">!</span>
-      ${cardLink('workers', `워커 재시작 ${restarts}회 →`)}
+      ${cardLink('workers', `${SIMULATED_WORKER} 재시작 ${restarts}회 →`)}
       ${button('dismiss', '×', `class="dial-text-button" data-id="${event}" aria-label="이번 재시작 알림 닫기"`)}
     </div>` : ''}
     ${rows([['같은 그룹', 'web · 1개 / api · 1개']])}
@@ -441,7 +441,7 @@ function workerDetail(env, detail) {
     const y = (1 - samples[selected - 1] / 1024) * 100;
     return `${x.toFixed(2)},${y.toFixed(2)}`;
   });
-  const summary = `${detail.worker} 메모리 ${first[selected]} MiB에서 ${used} MiB. 관측 피크 ${peak[selected]} MiB. 상한 1 GiB.`;
+  const summary = `${detail.worker}의 메모리 사용량이 ${first[selected]} MiB에서 ${used} MiB로 변했습니다. 최고 ${peak[selected]} MiB, 한도 1 GiB.`;
   const ticks = day ? ['어제 15:00', '03:00', '오늘 15:00'] : ['14:00', '14:30', '15:00'];
   const namesTabs = names.map(name => `<button type="button" data-worker-instance="${name}" aria-pressed="${name === detail.worker}">${name}</button>`).join('');
   const rangeTabs = ['hour', 'day'].map(range => `<button type="button" data-worker-range="${range}" aria-pressed="${range === detail.workerRange}">${windowLabel(range)}</button>`).join('');
@@ -452,12 +452,12 @@ function workerDetail(env, detail) {
       <meter min="0" max="1024" low="921" high="921" value="${memory}" optimum="0" aria-label="${names[index]} 메모리"></meter>
       ${note(`${memory} MiB / 1 GiB · 재시작 ${index === 1 ? workerRestarts(env) : 0}회`)}</div>`;
   }).join('');
-  return `<section class="dial-worker-detail"><h4>인스턴스 메모리 추이</h4>
+  return `<section class="dial-worker-detail"><h4>워커 메모리 사용량 변화</h4>
     <div class="dial-chart-controls">
-      <div class="dial-chart-tabs" role="group" aria-label="워커 인스턴스">${namesTabs}</div>
+      <div class="dial-chart-tabs" role="group" aria-label="워커 선택">${namesTabs}</div>
       <div class="dial-chart-tabs" role="group" aria-label="워커 메모리 조회 기간">${rangeTabs}</div>
     </div>
-    <div class="dial-chart-head"><strong>${detail.worker} · ${used} MiB / 1 GiB · ${saturation}%</strong>
+    <div class="dial-chart-head"><strong>${detail.worker} · ${used} MiB / 1 GiB · 한도의 ${saturation}%</strong>
       <span>${windowLabel(detail.workerRange)} 변화 ${change > 0 ? '+' : ''}${change} MiB</span></div>
     <figure class="dial-chart" aria-label="${summary}">
       <div class="dial-chart-y" aria-hidden="true"><span>1,024</span><span>512</span><span>0</span></div>
@@ -471,15 +471,15 @@ function workerDetail(env, detail) {
       <div class="dial-chart-x" aria-hidden="true">${ticks.map(tick => `<span>${tick}</span>`).join('')}</div>
     </figure>
     <div class="dial-chart-caption"><span>처음 ${first[selected]} MiB</span>
-      <span>관측 피크 ${peak[selected]} MiB · ${workerClock(peak[0])}</span><span>점선은 상한 1,024 MiB</span></div>
-    <div class="dial-worker-summary"><strong>합계 1.8 GiB</strong><strong>상한 임박 1개</strong></div>
-    <h4>인스턴스별 메모리</h4>${meters}
-    <h4>호스트 내 워커 비중</h4>
+      <span>최고 사용량 ${peak[selected]} MiB · ${workerClock(peak[0])}</span><span>점선은 한도 1,024 MiB</span></div>
+    <div class="dial-worker-summary"><strong>합계 1.8 GiB</strong><strong>한도에 가까운 워커 1개</strong></div>
+    <h4>워커별 메모리 사용량</h4>${meters}
+    <h4>워커 3개가 차지하는 서버 자원</h4>
     ${rows([['전체 CPU 대비', '0.4 / 4코어 · 10%'], ['사용 중인 CPU 대비', '0.4 / 1.6코어 · 25%'],
-      ['전체 RAM 대비', '1.8 / 8 GiB · 22.5%'], ['사용 중인 RAM 대비', '1.8 / 4 GiB · 45%']])}
+      ['전체 메모리 대비', '1.8 / 8 GiB · 22.5%'], ['사용 중인 메모리 대비', '1.8 / 4 GiB · 45%']])}
     <div class="dial-detail-actions">
       ${cardLink('logs', '이 워커의 오류 보기 →')}
-      ${button('simulate', '재시작 이벤트 모의 발생', 'class="dial-button"')}
+      ${button('simulate', `${SIMULATED_WORKER} 재시작 예시 추가`, 'class="dial-button"')}
     </div>
   </section>`;
 }
@@ -551,14 +551,14 @@ export class Dashboard {
     const restore = focused instanceof HTMLButtonElement && this.overview.contains(focused)
       ? {...focused.dataset, className: focused.className} : null;
     this.overview.innerHTML = `<div class="dial-board-head">
-      <h2 class="visually-hidden">운영 항목</h2>
+      <h2 class="visually-hidden">대시보드 카드</h2>
       ${scope ? note(scope) : ''}
-      ${button('toggle-layout', this.editing ? '완료' : '항목 편집', `class="dial-button" aria-pressed="${this.editing}"`)}
+      ${button('toggle-layout', this.editing ? '완료' : '카드 편집', `class="dial-button" aria-pressed="${this.editing}"`)}
       </div>
       ${this.editing ? this.layoutEditor(cards) : ''}
       ${cards.length ? `<div class="dial-board">${cards.map(id => this.card(id, demo)).join('')}</div>` : `<div class="dial-board-empty">
-        <h3>표시할 운영 항목이 없습니다</h3>
-        ${button('dashboard-settings', Object.keys(env.sources).length ? '연결 확인 및 카드 선택' : '소스 연결', 'class="dial-button"')}
+        <h3>표시할 카드가 없습니다</h3>
+        ${button('dashboard-settings', demo ? '카드 선택' : Object.keys(env.sources).length ? '연결 설정' : '데이터 연결', 'class="dial-button"')}
       </div>`}`;
     if (restore && !this.restoreFocus(restore, this.overview) && restore.action === 'pin') {
       this.overview.querySelector('[data-card="latency"] .dial-card-title')?.focus({preventScroll: true});
@@ -576,7 +576,7 @@ export class Dashboard {
   layoutEditor(cards) {
     const {env, repo} = this;
     const available = [...cards.map(id => cardById.get(id)), ...CATALOG.filter(({id}) => !cards.includes(id))];
-    return `<section class="dial-layout" aria-label="운영 항목 편집">
+    return `<section class="dial-layout" aria-label="카드 편집">
       ${note('드래그 또는 ↑·↓로 정렬하세요. 다시 표시한 카드는 맨 아래에 추가됩니다.')}
       <ul>${available.map(({id, title, description}) => {
         const index = cards.indexOf(id);
@@ -662,14 +662,14 @@ export class Dashboard {
     const scrollTop = panel?.scrollTop ?? 0;
     const demo = fixtureFor(repo, env);
     dialog.dataset.detail = detail.id;
-    const title = detail.id === 'workers' && demo === fixtureData.store ? '워커 인스턴스 3개' : cardById.get(detail.id).title;
+    const title = detail.id === 'workers' && demo === fixtureData.store ? '실행 중인 워커 3개' : cardById.get(detail.id).title;
     dialog.innerHTML = `<header class="dial-peek-toolbar"><div>
       ${detail.from ? button('back-detail', '이전', 'class="dial-button"') : ''}</div><div>
       ${button('fullscreen', this.expanded ? '원래 크기' : '전체화면', `class="dial-button" aria-pressed="${this.expanded}"`)}
       ${button('close-detail', '× 닫기', 'class="dial-button"')}
     </div></header>
     <div class="dial-peek-scroll">
-      <p class="dial-note">${escapeHtml(repo.name)} / ${escapeHtml(env.name || 'Production')}${demo ? ' · 모의 데이터' : ''}</p>
+      <p class="dial-note">${escapeHtml(repo.name)} / ${escapeHtml(env.name || 'Production')}${demo ? ' · 예시 데이터' : ''}</p>
       <h3 id="dial-peek-title">${escapeHtml(title)}</h3>
       ${detail.id === 'workers' && demo === fixtureData.store ? note('store / worker · 15:00 KST') : ''}
       <div class="dial-peek-content">${this.cardContent(detail.id, demo, true)}</div>
@@ -813,11 +813,11 @@ export class Dashboard {
         break;
       case 'simulate':
         this.update(env => { env.fixtureWorkerRestarts = workerRestarts(env) + 1; });
-        this.announce('모의 워커 재시작 이벤트가 발생했습니다.');
+        this.announce(`${SIMULATED_WORKER}의 예시 재시작 기록을 추가했습니다.`);
         break;
       case 'mark-checked':
         this.update(env => { env.checkedAt = new Date().toISOString(); });
-        this.announce('현재 시각을 확인 기준으로 저장했습니다.');
+        this.announce('지금까지의 변경 기록을 확인했습니다.');
         break;
     }
   }

@@ -2,9 +2,9 @@ import { cardAvailability, CATALOG } from './dashboard.js';
 import { environment, ENVIRONMENTS, escapeHtml as h, readingResult, repositoryIdentity, SOURCE_KINDS, viewEnvironment } from './model.js';
 
 const sourceDetails = {
-  prometheus: ['Prometheus 호스트 자원', 'node_exporter의 CPU·RAM', 'https://metrics.example.com'],
-  openapi: ['OpenAPI / Swagger', 'JSON·YAML 명세의 API 경로', 'https://api.example.com/openapi.json'],
-  http: ['Prometheus HTTP 계측', '요청 수와 응답시간 히스토그램을 메서드·경로별로 합산합니다. 기본 범위는 소스 전체입니다. 공유 서버는 job 또는 instance로 좁히세요.', 'https://metrics.example.com']
+  prometheus: ['서버 CPU·메모리', 'node_exporter 지표가 필요합니다.', 'https://metrics.example.com'],
+  openapi: ['API 경로 목록', 'JSON 또는 YAML 파일 주소를 입력하세요.', 'https://api.example.com/openapi.json'],
+  http: ['API 호출량·응답시간', '필터를 비우면 이 Prometheus 전체에서 메서드와 경로가 같은 요청을 합산합니다. job 또는 instance로 범위를 좁히세요.', 'https://metrics.example.com']
 };
 
 const field = (name, title, value, placeholder = '', type = 'text', description = '') => `
@@ -64,7 +64,7 @@ export class Setup {
   render() {
     const draft = this.draft;
     const expanded = new Set([...this.dialog.querySelectorAll('details[open]')].map((item) => item.dataset.source));
-    const title = { repo: '저장소 등록', sources: '소스 연결', cards: '카드 선택' }[draft.step];
+    const title = { repo: '저장소 등록', sources: '데이터 연결', cards: '카드 선택' }[draft.step];
     this.dialog.innerHTML = `
       <div class="setup-bar">
         <div>
@@ -89,7 +89,7 @@ export class Setup {
     const draft = this.draft;
     return `
       <label class="field">
-        <span>이름, 로컬 경로 또는 Git URL</span>
+        <span>저장소 이름, 폴더 경로 또는 Git 주소</span>
         <input name="repository" data-testid="repo-input" maxlength="500" placeholder="store-platform 또는 https://github.com/team/store-platform"
           value="${h(draft.repository)}" spellcheck="false" autocomplete="off" required>
       </label>
@@ -112,13 +112,14 @@ export class Setup {
     const [title, description, placeholder] = sourceDetails[kind];
     const current = viewEnvironment(this.draft.env, this.draft.range).readings[kind];
     const isSameUrl = config.url && config.url === this.draft.env.sources[kind]?.url;
-    const status = isSameUrl && current ? (current.error ?? '조회 확인됨') : '';
+    const status = isSameUrl && current ? (current.error ?? '최근 조회 성공') : '';
+    const address = kind === 'openapi' ? 'OpenAPI / Swagger 명세 주소' : 'Prometheus 기본 주소';
     return `
       <section class="source-fields" aria-labelledby="label-${kind}-url">
-        ${field(kind + '-url', title + ' URL', config.url, placeholder, 'url', description)}
+        ${field(kind + '-url', `${title} · ${address}`, config.url, placeholder, 'url', description)}
         ${kind === 'openapi' ? '' : `
           <details class="source-options" data-source="${kind}">
-            <summary>${kind === 'http' ? '범위와 지표 설정' : '호스트 범위 설정'}</summary>
+            <summary>${kind === 'http' ? '조회 필터와 지표 설정' : '서버 필터'}</summary>
             <div class="source-option-grid">
               ${field(kind + '-job', 'job', config.job)}
               ${field(kind + '-instance', 'instance', config.instance)}
@@ -141,7 +142,7 @@ export class Setup {
   }
 
   sourcesFields() {
-    return `<p class="setup-intro">조회할 소스만 입력하세요. 연결은 읽기 전용입니다.</p>
+    return `<p class="setup-intro">보고 싶은 항목의 주소만 입력하세요. 앱은 데이터를 읽기만 합니다.</p>
       <div class="setup-sources">${SOURCE_KINDS.map((kind) => this.sourceFields(kind)).join('')}</div>`;
   }
 
@@ -157,7 +158,7 @@ export class Setup {
       const checkbox = `<input type="checkbox" name="cards" value="${id}" data-testid="card-select-${id}"
         ${draft.cards.includes(id) ? 'checked' : ''} ${reason ? 'disabled' : `aria-labelledby="card-title-${id}" aria-describedby="card-description-${id}"`}>`;
       if (reason) {
-        const group = issues.some(([, result]) => result.error === reason) ? '소스 조회 실패' : reason;
+        const group = issues.some(([, result]) => result.error === reason) ? '데이터를 불러오지 못함' : reason;
         if (!unavailable.has(group)) unavailable.set(group, []);
         unavailable.get(group).push(`<label>${checkbox} ${h(title)}</label>`);
       } else {
@@ -182,7 +183,7 @@ export class Setup {
   actions() {
     const { step, busy, repo, env } = this.draft;
     if (step === 'repo') {
-      return '<button type="submit" class="app-button primary" data-testid="repo-next">소스 연결</button>';
+      return '<button type="submit" class="app-button primary" data-testid="repo-next">데이터 연결</button>';
     }
     if (step === 'sources') {
       return `
@@ -238,7 +239,7 @@ export class Setup {
     if (draft.step === 'repo') {
       const identity = repositoryIdentity(draft.repository);
       if (!identity) {
-        this.showNote('저장소 이름, 로컬 경로 또는 Git URL을 확인해 주세요.');
+        this.showNote('저장소 이름, 폴더 경로 또는 Git 주소를 확인해 주세요.');
         this.focusStep();
         return;
       }
@@ -270,7 +271,7 @@ export class Setup {
       try {
         return [kind, await this.onSource(kind, config, draft.range)];
       } catch {
-        return [kind, { error: '소스를 조회할 수 없습니다. 다시 시도해 주세요.' }];
+        return [kind, { error: '데이터를 불러오지 못했습니다. 다시 시도해 주세요.' }];
       }
     }));
     draft.busy = false;
