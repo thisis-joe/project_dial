@@ -15,7 +15,7 @@ let saveError = '';
 let writingSetup = false;
 let ready = false;
 const pending = new Set();
-const sourceName = { prometheus: 'Prometheus 호스트 자원', openapi: 'OpenAPI', http: 'HTTP 계측' };
+const sourceName = { prometheus: '서버 CPU·메모리', openapi: 'API 경로 목록', http: 'API 호출량·응답시간' };
 const time = new Intl.DateTimeFormat('ko-KR', {
   timeZone: 'Asia/Seoul', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit'
 });
@@ -81,14 +81,13 @@ function render() {
   list.innerHTML = state.repos.map((item) => `
     <button type="button" class="repo-link" data-action="repo" data-id="${h(item.id)}"
       aria-pressed="${item.id === state.activeRepo}">
-      ${h(item.name)}${item.fixture ? '<small>모의</small>' : ''}
+      ${h(item.name)}${item.fixture ? '<small>예시</small>' : ''}
     </button>`).join('');
   if (repo && env) {
     const configured = SOURCE_KINDS.some((source) => env.sources[source]);
     heading.innerHTML = `
       <div class="project-heading">
         <div class="project-identity">
-          <div class="project-context">저장소 운영 현황${repo.fixture && env.name === 'Production' ? '<span class="demo-label">모의 데이터</span>' : ''}</div>
           <h1>${h(repo.name)}</h1>
           <label class="environment-label">
             <span class="visually-hidden">환경</span>
@@ -96,23 +95,24 @@ function render() {
               ${ENVIRONMENTS.map((name) => `<option${name === env.name ? ' selected' : ''}>${name}</option>`).join('')}
             </select>
           </label>
+          ${repo.fixture && env.name === 'Production' ? '<span class="demo-label">예시 데이터</span>' : ''}
         </div>
         <div class="project-actions">
           <div class="range-picker" role="group" aria-label="조회 기간">
             <button type="button" data-action="range" data-range="hour" data-testid="global-hour" aria-pressed="${state.range === 'hour'}">최근 1시간</button>
             <button type="button" data-action="range" data-range="day" data-testid="global-day" aria-pressed="${state.range === 'day'}">24시간</button>
           </div>
-          ${configured ? '<button type="button" class="app-button" data-action="refresh" data-testid="refresh">새로고침</button>' : ''}
-          <button type="button" class="app-button" data-action="settings" data-testid="settings">연결·설정</button>
-          ${demoLoaded ? '' : '<button type="button" class="app-button quiet" data-action="demo" data-testid="demo-load">예시 둘러보기</button>'}
+          ${configured ? '<button type="button" class="app-button" data-action="refresh" data-testid="refresh" title="보고 있는 저장소와 환경을 1분마다 자동 조회합니다.">새로고침</button>' : ''}
+          <button type="button" class="app-button" data-action="settings" data-testid="settings">${repo.fixture && env.name === 'Production' ? '카드 선택' : '연결 설정'}</button>
+          ${demoLoaded ? '' : '<button type="button" class="app-button quiet" data-action="demo" data-testid="demo-load">예시 저장소 추가</button>'}
         </div>
       </div>`;
   } else {
     heading.innerHTML = `
       <section class="welcome">
         <h1>저장소 운영 현황</h1>
-        <p>Git 저장소를 추가하고 환경별로 확인할 운영 항목을 고르세요.</p>
-        <button type="button" class="app-button quiet" data-action="demo" data-testid="demo-load">예시 둘러보기</button>
+        <p>Git 저장소를 추가한 뒤 Prometheus나 OpenAPI를 연결하세요.</p>
+        <button type="button" class="app-button quiet" data-action="demo" data-testid="demo-load">예시 저장소 추가</button>
       </section>`;
   }
   renderStatus();
@@ -139,11 +139,11 @@ function renderStatus() {
   const busy = env && pending.has(refreshKey(repo, env, state.range));
   const issues = Object.entries(cache).filter(([, reading]) => reading.status === 'error');
   status.innerHTML = saveError ? `<p class="status-error">${h(saveError)}</p>` : '';
-  if (busy) status.insertAdjacentHTML('beforeend', '<p class="status-progress">관측 소스를 조회하는 중…</p>');
+  if (busy) status.insertAdjacentHTML('beforeend', '<p class="visually-hidden">데이터를 불러오는 중…</p>');
   for (const [kind, reading] of issues) {
     const last = reading.lastSuccessAt && time.format(new Date(reading.lastSuccessAt)) + ' KST';
     status.insertAdjacentHTML('beforeend', `<p class="status-error"><strong>${h(sourceName[kind])}</strong> · ${h(reading.error)}
-      ${last ? '<span>마지막 성공 ' + h(last) + '의 값을 표시합니다.</span>' : ''}</p>`);
+      ${last ? '<span>마지막 성공 ' + h(last) + '</span>' : ''}</p>`);
   }
   const refreshButton = heading.querySelector('[data-action="refresh"]');
   if (refreshButton) {
@@ -181,7 +181,7 @@ async function refresh() {
     try {
       result = await dial.readSource(kind, config, range);
     } catch {
-      result = { error: '소스를 조회할 수 없습니다. 다시 시도해 주세요.' };
+      result = { error: '데이터를 불러오지 못했습니다. 다시 시도해 주세요.' };
     }
     const current = state.repos.find((item) => item.id === repo.id)?.environments[env.name];
     if (current !== env || current.sources[kind] !== config || writingSetup) return;

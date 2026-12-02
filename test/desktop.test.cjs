@@ -111,12 +111,22 @@ function hostSamples(url) {
   return vector(Object.entries(measures).map(([measure, value]) => [{ ...host, dial_measure: measure }, value]));
 }
 
-async function localSources(t) {
+async function localSources(t, httpReply = (url, response) => json(response, apiSamples(url))) {
   const upstream = process.env.PROJECT_DIAL_TEST_PROMETHEUS_URL;
   let offline = false;
   let hostEvaluationTime;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname.startsWith('/fleet/')) {
+      const samples = [
+        ['a-ram', 'total', 1000], ['a-ram', 'available', 100],
+        ['middle', 'cpu', 10], ['middle', 'total', 1000], ['middle', 'available', 900],
+        ['z-cpu', 'cpu', 99],
+      ];
+      json(response, url.pathname.endsWith('/query_range') ? { status: 'success', data: { resultType: 'matrix', result: [] } }
+        : vector(samples.map(([instance, dial_measure, value]) => [{ job: 'node', instance, dial_measure }, value])));
+      return;
+    }
     if (url.pathname === '/openapi.json') {
       json(response, {
         openapi: '3.1.0',
@@ -130,7 +140,7 @@ async function localSources(t) {
       return;
     }
     if (url.pathname.startsWith('/http/')) {
-      json(response, apiSamples(url));
+      httpReply(url, response);
       return;
     }
     if (!url.pathname.startsWith('/host/')) {
@@ -230,6 +240,47 @@ async function checkRawHost(t, time) {
   t.diagnostic(`Prometheus evaluation ${new Date(Number(time) * 1000).toISOString()}, CPU ${cpu.toFixed(2)}%, RAM total ${total}, available ${available}, used ${total - available} bytes (37.5%)`);
 }
 
+test('rechecking first-connection suggestions respects deselection and removed sources', async t => {
+  const sources = await localSources(t);
+  const { page } = await launch(await sandbox(t));
+  await openRepositoryForm(page, 'first-connection');
+  await page.getByTestId('http-url').fill(sources.origin + '/http');
+  await page.getByTestId('openapi-url').fill(sources.origin + '/openapi.json');
+  await page.getByTestId('sources-check').click();
+  await select(page, 'routes').uncheck();
+  await page.getByRole('button', { name: '연결 수정' }).click();
+  await page.getByTestId('http-url').fill('');
+  await page.getByTestId('sources-check').click();
+  await expectVisible(select(page, 'routes'));
+  assert.equal(await page.locator('#setup input:checked').count(), 0);
+  await page.getByTestId('save-repo').click();
+  await expectText(page.locator('#dashboard'), '표시할 카드가 없습니다');
+
+  for (const url of ['', sources.origin + '/openapi.json']) {
+    await page.getByTestId('settings').click();
+    await page.getByTestId('openapi-url').fill(url);
+    await page.getByTestId('sources-check').click();
+    await expectVisible(select(page, 'routes'));
+    assert.equal(await select(page, 'routes').isChecked(), false);
+    await page.getByTestId('save-repo').click();
+  }
+});
+
+test('shows the highest CPU and RAM with their respective hosts', async t => {
+  const sources = await localSources(t);
+  const { page } = await launch(await sandbox(t));
+  await openRepositoryForm(page, 'fleet');
+  await page.getByTestId('prometheus-url').fill(sources.origin + '/fleet');
+  await page.getByTestId('sources-check').click();
+  await page.getByTestId('save-repo').click();
+  const host = card(page, 'host');
+  const stats = host.locator('.dial-stat');
+  await expectText(stats, /99%.*CPU.*z-cpu/s);
+  await expectText(stats, /90%.*메모리.*a-ram/s);
+  await host.locator('h3 button').click();
+  await expectText(detail(page, 'host'), /a-ram.*z-cpu/s);
+});
+
 test('registers an empty repository, discovers real card capabilities, and restores choices', { timeout: 90_000 }, async t => {
   const sources = await localSources(t);
   const profile = await sandbox(t);
@@ -241,12 +292,23 @@ test('registers an empty repository, discovers real card capabilities, and resto
   assert.equal(await page.locator('[data-card]').count(), 0);
 
   await page.getByTestId('settings').click();
+  const httpHelp = await page.getByTestId('http-url').getAttribute('aria-describedby');
+  await expectText(page.locator('#' + httpHelp), /필터를 비우면 이 Prometheus 전체.*메서드와 경로가 같은 요청을 합산.*job 또는 instance/);
   await page.getByTestId('openapi-url').fill(`${sources.origin}/openapi.json`);
   await page.getByTestId('sources-check').click();
   await expectVisible(select(page, 'routes'));
   assert.equal(await select(page, 'routes').isEnabled(), true);
   assert.equal(await select(page, 'latency').isEnabled(), false);
   assert.equal(await select(page, 'traffic').isEnabled(), false);
+  const storeOnly = page.getByRole('group', {name: 'store-platform 예시에서만 제공', exact: true});
+  await expectVisible(storeOnly);
+  assert.equal(await storeOnly.getByRole('checkbox', { disabled: true }).count(), 2);
+  assert.equal(await select(page, 'routes').isChecked(), true);
+  await select(page, 'routes').uncheck();
+  await page.getByRole('button', { name: '연결 수정' }).click();
+  await page.getByTestId('sources-check').click();
+  await expectVisible(select(page, 'routes'));
+  assert.equal(await select(page, 'routes').isChecked(), false);
   await select(page, 'routes').check();
   await page.getByTestId('save-repo').click();
 
@@ -258,15 +320,23 @@ test('registers an empty repository, discovers real card capabilities, and resto
   await page.getByTestId('settings').click();
   await page.getByTestId('http-url').fill(`${sources.origin}/http`);
   await page.getByTestId('prometheus-url').fill(`${sources.origin}/host`);
-  await page.locator('summary').filter({ hasText: '호스트 범위 설정' }).click();
+  await page.locator('summary').filter({ hasText: '서버 필터' }).click();
   await page.getByTestId('prometheus-job').fill('acceptance');
   await page.getByTestId('prometheus-instance').fill('acceptance-host');
   await page.getByTestId('sources-check').click();
-  for (const id of ['latency', 'traffic', 'host']) await select(page, id).check();
+  for (const id of ['latency', 'traffic', 'host']) {
+    assert.equal(await select(page, id).isChecked(), false);
+    await select(page, id).check();
+  }
   await page.getByTestId('save-repo').click();
 
   const host = card(page, 'host');
   await expectText(host, 'acceptance-host');
+  const scope = page.getByText('API 요청 집계 범위 · 연결한 Prometheus 전체', { exact: true });
+  await expectVisible(scope);
+  assert.equal(await scope.count(), 1);
+  assert.equal(await host.locator('[data-action="detail"]').count(), 1);
+  await expectVisible(host.getByRole('button', { name: '서버 자원 상세', exact: true }));
   await expectText(host, /37[.,]5\s*%/);
   await expectText(host, /\b(?:39[.,]\d+|40(?:[.,]\d+)?|41[.,]\d+)\s*%/);
   await checkRawHost(t, sources.hostEvaluationTime);
@@ -278,20 +348,25 @@ test('registers an empty repository, discovers real card capabilities, and resto
   sources.setOffline(true);
   const refresh = page.getByTestId('refresh');
   await refresh.click();
-  await expectText(host.locator('.dial-source-error'), /503.*마지막 성공/);
+  await expectText(page.locator('#workspace-status'), /503.*마지막 성공/s);
+  await expectText(host.locator('.dial-source-error'), '조회 실패 · 이전 값 표시');
   await expectText(host, /37[.,]5\s*%/);
   await expectVisible(card(page, 'traffic'));
   await page.getByTestId('global-day').click();
   await waitForRefresh(page);
-  await expectText(host.locator('.dial-source-error'), /503.*마지막 성공/);
+  await expectText(page.locator('#workspace-status'), /503.*마지막 성공/s);
+  await expectText(host.locator('.dial-source-error'), '조회 실패 · 이전 값 표시');
   await expectText(host, /37[.,]5\s*%/);
   await host.locator('[data-action="detail"]').first().click();
   await expectVisible(hostDetail);
+  await expectText(hostDetail.getByRole('status'), '503');
+  await expectText(hostDetail, '마지막 조회 성공');
   assert.equal(await hostDetail.locator('.dial-chart').count(), 0);
   await page.keyboard.press('Escape');
   await page.getByTestId('global-hour').click();
   await waitForRefresh(page);
-  await expectText(host.locator('.dial-source-error'), /503.*마지막 성공/);
+  await expectText(page.locator('#workspace-status'), /503.*마지막 성공/s);
+  await expectText(host.locator('.dial-source-error'), '조회 실패 · 이전 값 표시');
 
   sources.setOffline(false);
   await refresh.click();
@@ -303,13 +378,14 @@ test('registers an empty repository, discovers real card capabilities, and resto
   const latency = card(page, 'latency');
   await latency.locator('[data-action="detail"]').first().click();
   const apiDetail = detail(page, 'latency');
+  await expectText(apiDetail, '최근 1시간 · API 요청 집계 범위 · 연결한 Prometheus 전체');
   await expectText(apiDetail, /GET\s*\/orders/);
   await expectText(apiDetail, /\b280\s*ms/);
-  await expectText(apiDetail, /표본 없음 · 0건/);
-  await expectText(apiDetail, /미계측/);
+  await expectText(apiDetail.locator('li').filter({ hasText: '/empty' }), '측정된 요청 0건');
+  await expectText(apiDetail.locator('li').filter({ hasText: '/unmeasured' }), '응답시간 측정값 없음');
   const pin = apiDetail.locator('[data-action="pin"][data-id="GET /orders"]');
   await pin.click();
-  await expectText(apiDetail.locator('.dial-rank').filter({ hasText: '고정한 API' }), /GET\s*\/orders/);
+  await expectText(apiDetail.locator('.dial-rank').filter({ hasText: '고정한 경로' }), /GET\s*\/orders/);
   assert.equal(await pin.getAttribute('aria-pressed'), 'true');
   await page.keyboard.press('Escape');
 
@@ -348,7 +424,7 @@ test('registers an empty repository, discovers real card capabilities, and resto
   await expectVisible(card(page, 'latency'));
   await card(page, 'host').waitFor({ state: 'hidden' });
   await card(page, 'latency').locator('[data-action="detail"]').first().click();
-  await expectText(detail(page, 'latency').locator('.dial-rank').filter({ hasText: '고정한 API' }), /GET\s*\/orders/);
+  await expectText(detail(page, 'latency').locator('.dial-rank').filter({ hasText: '고정한 경로' }), /GET\s*\/orders/);
   await page.keyboard.press('Escape');
   await toggleLayout(page).click();
   await page.locator('[data-action="restore"][data-id="host"]').click();
@@ -358,6 +434,68 @@ test('registers an empty repository, discovers real card capabilities, and resto
   assert.deepEqual(errors, []);
 });
 
+test('keeps missing pins actionable and explains empty latency rankings', async t => {
+  let route = '/orders';
+  let baseline = 'higher';
+  let current = 'complete';
+  const sources = await localSources(t, (url, response) => {
+    if (current === 'offline') return json(response, {}, 503);
+    const body = apiSamples(url);
+    if (url.pathname.endsWith('/query_range')) {
+      if (baseline === 'offline') return json(response, {}, 503);
+      if (baseline === 'empty') body.data.result = [];
+      for (const row of body.data.result) {
+        if (row.metric.le === '0.1') row.values = row.values.map(([time]) => [time, '0']);
+      }
+    }
+    if (current === 'empty') body.data.result = body.data.result.filter(row => row.metric.route === '/empty');
+    if (current === 'counts') body.data.result = body.data.result.filter(row => row.metric.dial_measure === 'count');
+    for (const row of body.data.result) if (row.metric.route === '/orders') row.metric.route = route;
+    json(response, body);
+  });
+  const { page } = await launch(await sandbox(t));
+  await openRepositoryForm(page, 'latency');
+  await page.getByTestId('http-url').fill(sources.origin + '/http');
+  await page.getByTestId('sources-check').click();
+  await page.getByTestId('save-repo').click();
+  const latency = card(page, 'latency');
+  await expectText(latency, '비교 가능한 경로 중 느려진 곳이 없습니다.');
+  await latency.locator('h3 button').click();
+  await page.getByRole('button', { name: 'GET /orders 고정', exact: true }).click();
+  await page.keyboard.press('Escape');
+
+  current = 'offline';
+  await page.getByTestId('global-day').click();
+  await expectText(page.locator('#workspace-status'), '503');
+  await expectText(latency.locator('.dial-source-error'), '조회 실패');
+  await expectText(latency, /GET.*\/orders.*이 기간의 경로 기록을 확인할 수 없음/s);
+  current = 'complete';
+  await page.getByTestId('global-hour').click();
+  await waitForRefresh(page);
+  baseline = 'empty';
+  await page.getByTestId('refresh').click();
+  await expectText(latency, '지난 7일 같은 시간대에도 경로당 측정된 요청이 20건 이상 필요합니다.');
+  baseline = 'offline';
+  route = '/invoices';
+  await page.getByTestId('refresh').click();
+  await expectText(latency, /지난 7일 응답시간을 불러오지 못했습니다.*503/);
+  await expectText(latency, /고정한 경로.*GET.*\/orders.*이번 조회 결과에 없는 경로/s);
+  await latency.locator('h3 button').click();
+  await detail(page, 'latency').getByRole('button', { name: 'GET /orders 고정 해제', exact: true }).click();
+  assert.equal(await detail(page, 'latency').getByText('/orders', { exact: true }).count(), 0);
+  assert.equal(await detail(page, 'latency').evaluate(el => el.contains(document.activeElement)), true);
+  await page.keyboard.press('Escape');
+  baseline = 'empty';
+  current = 'empty';
+  await page.getByTestId('refresh').click();
+  const lowSamples = latency.getByText('순위를 보려면 경로당 측정된 요청이 20건 이상 필요합니다.', { exact: true });
+  await expectVisible(lowSamples);
+  assert.equal(await lowSamples.count(), 1);
+  current = 'counts';
+  await page.getByTestId('refresh').click();
+  await expectText(latency, '응답시간 측정값이 없습니다. Prometheus의 응답시간 히스토그램을 확인하세요.');
+});
+
 async function waitForFullscreen(app, value) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     if (await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()) === value) return;
@@ -365,6 +503,46 @@ async function waitForFullscreen(app, value) {
   }
   assert.fail(`native fullscreen did not turn ${value ? 'on' : 'off'}`);
 }
+
+test('preserves expanded latency rankings and keyboard focus across refreshes', async t => {
+  let includeSecond = true;
+  const sources = await localSources(t, (url, response) => {
+    const body = apiSamples(url);
+    if (includeSecond) {
+      const other = body.data.result.filter(row => row.metric.route === '/orders')
+        .map(row => ({ ...row, metric: { ...row.metric, route: '/items' } }));
+      body.data.result.push(...other);
+    }
+    json(response, body);
+  });
+  const { page } = await launch(await sandbox(t));
+  await page.clock.install();
+  await page.reload();
+  await openRepositoryForm(page, 'rankings');
+  await page.getByTestId('http-url').fill(sources.origin + '/http');
+  await page.getByTestId('sources-check').click();
+  await page.getByTestId('save-repo').click();
+  await page.locator('#setup').waitFor({ state: 'hidden' });
+  const latency = card(page, 'latency');
+  const summary = latency.locator('summary').filter({ hasText: '현재 응답이 느린 경로 · 상위 2개' });
+  await page.bringToFront();
+  await page.waitForFunction(() => !document.hidden);
+  await summary.focus();
+  await summary.press('Enter');
+  const previous = await summary.elementHandle();
+  await page.clock.fastForward(60_000);
+  await page.waitForFunction(element => !element.isConnected, previous);
+  assert.equal(await summary.evaluate(el => el.parentElement.open && el === document.activeElement), true);
+  await page.getByTestId('refresh').click();
+  await waitForRefresh(page);
+  assert.equal(await summary.evaluate(el => el.parentElement.open), true);
+
+  includeSecond = false;
+  await summary.focus();
+  await page.clock.fastForward(60_000);
+  await summary.waitFor({ state: 'detached' });
+  assert.equal(await latency.locator('h3 button').evaluate(el => el === document.activeElement), true);
+});
 
 async function exposedButtonPoint(button, overlay) {
   const buttonRect = await button.boundingBox();
@@ -388,7 +566,7 @@ test('fixture worker detail keeps its own period and closes without activating t
   await openRepositoryForm(page, 'alternate');
   await page.getByTestId('sources-skip').click();
   await page.getByTestId('demo-load').click();
-  await expectText(page.locator('body'), /모의 데이터/);
+  await expectText(page.locator('body'), /예시 데이터/);
   const repoSelect = page.getByTestId('repo-select');
   const storeRepo = repoSelect.getByRole('button', { name: /store-platform/ });
   const contentRepo = repoSelect.getByRole('button', { name: /content-hub/ });
@@ -398,6 +576,7 @@ test('fixture worker detail keeps its own period and closes without activating t
   const worker = card(page, 'workers');
   await expectText(worker, /1[.,]8\s*GiB/);
   const warning = worker.locator('[data-action="detail"].dial-warning');
+  await expectText(warning, /worker-2.*한도의 96%/);
   await warning.click();
   const workerDetail = detail(page, 'workers');
   await expectText(workerDetail, /983 MiB.*1 GiB.*96%/);
@@ -410,6 +589,7 @@ test('fixture worker detail keeps its own period and closes without activating t
   assert.equal(await workerDetail.locator('[data-worker-instance="worker-2"]').getAttribute('aria-pressed'), 'true');
   await screenshot(page, 'desktop-worker-detail.png');
   await workerDetail.locator('[data-worker-instance="worker-1"]').click();
+  await expectVisible(workerDetail.getByRole('button', { name: 'worker-2 재시작 예시 추가' }));
   await workerDetail.locator('[data-worker-range="day"]').click();
   assert.equal(await workerDetail.locator('[data-worker-instance="worker-1"]').getAttribute('aria-pressed'), 'true');
   assert.equal(await workerDetail.locator('[data-worker-range="day"]').getAttribute('aria-pressed'), 'true');
