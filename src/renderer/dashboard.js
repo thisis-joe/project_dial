@@ -81,7 +81,7 @@ const windowLabel = range => range === 'day' ? '24시간' : '1시간';
 const note = value => `<p class="dial-note">${escapeHtml(value)}</p>`;
 const stat = (value, label) => `<div class="dial-stat"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div>`;
 const button = (action, label, attributes = '') => `<button type="button" data-action="${action}" ${attributes}>${escapeHtml(label)}</button>`;
-const cardLink = (id, label = '상세 보기 →') => button('detail', label, `class="dial-text-button" data-id="${id}"`);
+const cardLink = (id, label) => button('detail', label, `class="dial-text-button" data-id="${id}"`);
 const rows = pairs => `<dl class="dial-rows">${pairs.map(([label, value]) =>
   `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`;
 
@@ -130,11 +130,11 @@ export function defaultCards(repo, env) {
   return CATALOG.filter(({id}) => id !== 'routes' && !cardAvailability(repo, env, id)).map(({id}) => id);
 }
 
-function sourceStatus(reading, label) {
+function sourceStatus(reading, label, detailed) {
   if (!reading) return '';
   if (reading.status === 'error') {
-    const stale = reading.lastSuccessAt ? ` · 마지막 성공 ${formatTime(reading.lastSuccessAt)}` : '';
-    return `<p class="dial-source-error" role="status">${escapeHtml(label)} 조회 실패 · ${escapeHtml(reading.error || '소스 응답 없음')}${escapeHtml(stale)}</p>`;
+    const message = detailed ? `${label} · ${reading.error || '조회 실패'}` : '조회 실패';
+    return `<p class="dial-source-error"${detailed ? ' role="status"' : ''}>${escapeHtml(message)}${reading.lastSuccessAt ? ' · 이전 값 표시' : ''}</p>`;
   }
   if (reading.status === 'loading') return note(`${label} 조회 중…`);
   return '';
@@ -204,17 +204,17 @@ function hostCard(env, demo, range, detailed) {
     const memory = host.memory;
     return `<section class="dial-host">
       <h4>${escapeHtml(host.instance)} ${detailed && host.job ? `<span>· ${escapeHtml(host.job)}</span>` : ''}</h4>
-      <div class="dial-stats">${stat(percent(host.cpuPercent), '호스트 CPU 사용률')}
-        ${stat(memory ? percent(memory.percent) : '미계측', '호스트 RAM 사용률')}</div>
+      <div class="dial-stats">${stat(percent(host.cpuPercent), 'CPU 사용률')}
+        ${stat(memory ? percent(memory.percent) : '미계측', 'RAM 사용률')}</div>
       ${memory ? note(`RAM ${bytes(memory.usedBytes)} / ${bytes(memory.totalBytes)}`) : ''}
       ${detailed ? note(`관측 ${formatTime(host.observedAt)}`) + hostTrend(host.trend, range) : ''}
     </section>`;
   }).join('');
   const source = detailed && data?.sourceUrl ? button('open-source', 'Prometheus 원본 열기 ↗', 'class="dial-text-button" data-id="prometheus"') : '';
-  return sourceStatus(reading, 'Prometheus') + content
+  return sourceStatus(reading, 'Prometheus', detailed) + content
     + (!hosts.length ? note('호스트 시계열을 확인할 수 없습니다.') : '')
     + (!detailed && hosts.length > 1 ? note(`호스트 ${hosts.length}개`) : '')
-    + (!demo ? note('컨테이너의 저장소 귀속 미확인') : '')
+    + (!demo ? note('컨테이너 소속 저장소 미확인') : '')
     + (detailed && !demo ? sourceTimes(reading, data?.observedAt) : '')
     + (detailed && data?.trendError ? note(`호스트 추이 조회 실패 · ${data.trendError}`) : '')
     + (detailed && !demo ? button('refresh', '다시 조회', 'class="dial-button"') + source : '');
@@ -299,19 +299,20 @@ function routeList(env, routes, mode, withPins) {
   }).join('')}</ul>`;
 }
 
-function rankGroup(env, title, ranked, mode, detail, emptyMessage) {
+function rankGroup(env, label, ranked, mode, detail, emptyMessage) {
+  const title = ranked.length ? `${label} 상위 ${ranked.length}개` : label;
   if (!detail && ranked.length > 1) {
     const leader = ranked[0];
     const first = mode === 'change' ? `+${format(leader.p95Ms - leader.baselineP95Ms)} ms`
       : apiObservation(leader.samples, leader.p95Ms);
-    return `<details class="dial-rank-fold" data-rank="${mode}"><summary><span>${escapeHtml(title)} <small>${ranked.length}개</small></span>
+    return `<details class="dial-rank-fold" data-rank="${mode}"><summary><span>${escapeHtml(title)}</span>
       <span class="dial-route-line">${routeName(leader)}<span>${escapeHtml(first)}</span></span></summary>
       ${routeList(env, ranked.slice(1), mode, false)}</details>`;
   }
   return `<section class="dial-rank"><h4>${escapeHtml(title)}</h4>${ranked.length ? routeList(env, ranked, mode, false) : note(emptyMessage)}</section>`;
 }
 
-function latencyCard(env, routes, range, detailed) {
+function latencyCard(env, routes, detailed) {
   const valid = routes.filter(route => route.samples >= 20 && route.p95Ms != null);
   const slow = [...valid].sort((left, right) => right.p95Ms - left.p95Ms || routeId(left).localeCompare(routeId(right))).slice(0, 5);
   const delta = route => route.p95Ms - route.baselineP95Ms;
@@ -319,7 +320,7 @@ function latencyCard(env, routes, range, detailed) {
   const changed = comparable.filter(route => delta(route) > 0)
     .sort((left, right) => delta(right) - delta(left) || routeId(left).localeCompare(routeId(right))).slice(0, 5);
   const reading = env.readings?.http;
-  let currentEmpty = '현재 p95를 비교할 표본 부족 · 경로당 20건 이상 필요';
+  let currentEmpty = '현재 p95 표본 부족 · 경로당 20건 이상 필요';
   if (!routes.some(route => route.samples != null)) {
     currentEmpty = reading?.data ? '현재 p95 미계측 · 지연 히스토그램 필요' : '선택한 기간의 p95 미확인';
   }
@@ -337,14 +338,21 @@ function latencyCard(env, routes, range, detailed) {
     else if (reading?.data) missingReason = '마지막 성공 조회에서 미관측';
     return {method, path, missingReason};
   });
-  return note(`최근 ${windowLabel(range)} · 응답시간 p95`)
-    + (pinned.length ? `<section class="dial-rank"><h4>고정한 API</h4>${routeList(env, pinned, 'latency', false)}</section>` : '')
-    + `<div class="${detailed ? 'dial-rank-pair' : 'dial-rank-stack'}">
-      ${rankGroup(env, '평소 대비 p95 증가량 상위 5개', changed, 'change', detailed, comparisonEmpty)}
-      ${rankGroup(env, '현재 p95 상위 5개', slow, 'latency', detailed, currentEmpty)}
-    </div>`
-    + (detailed ? note('지난 7일 같은 시간대와 비교합니다. 각 비교 기간에 요청 표본이 20건 이상이어야 증가량 순위에 표시합니다.')
+  const ranks = !valid.length && comparisonEmpty === currentEmpty ? note(currentEmpty)
+    : `<div class="${detailed ? 'dial-rank-pair' : 'dial-rank-stack'}">
+      ${rankGroup(env, '평소 대비 p95 증가량', changed, 'change', detailed, comparisonEmpty)}
+      ${rankGroup(env, '현재 p95', slow, 'latency', detailed, currentEmpty)}
+    </div>`;
+  return (pinned.length ? `<section class="dial-rank"><h4>고정한 API · p95</h4>${routeList(env, pinned, 'latency', false)}</section>` : '')
+    + ranks
+    + (detailed ? note('순위는 최대 5개. 증가량은 현재와 지난 7일 같은 시간대에 각각 표본 20건 이상일 때 계산합니다.')
       + `<section class="dial-rank"><h4>전체 경로 · 고정 관리</h4>${routeList(env, routes, 'latency', true)}</section>` : '');
+}
+
+function httpScope(config) {
+  if (!config) return '';
+  const labels = ['job', 'instance'].filter(key => config[key]).map(key => `${key}=${config[key]}`);
+  return `HTTP 집계 범위 · ${labels.join(' · ') || '연결한 소스 전체'}`;
 }
 
 function apiCard(env, demo, id, range, detailed) {
@@ -355,19 +363,16 @@ function apiCard(env, demo, id, range, detailed) {
     ? button('open-source', `${sourceTypes[sourceKey]} 원본 열기 ↗`, `class="dial-text-button" data-id="${sourceKey}"`) : '';
   const times = !demo && detailed ? sourceTimes(detailReading, detailReading?.data?.observedAt) + source : '';
   if (id === 'routes') {
-    return sourceStatus(detailReading, 'OpenAPI') + note(`발견한 경로 ${routes.length}개`)
+    return sourceStatus(detailReading, 'OpenAPI', detailed) + note(`총 ${routes.length}개`)
       + routeList(env, detailed ? routes : routes.slice(0, 4), 'routes', detailed) + times;
   }
-  const labels = ['job', 'instance'].flatMap(label => env.sources.http?.[label]
-    ? [`${label}=${env.sources.http[label]}`] : []);
-  const scope = !demo && env.sources.http ? note(`HTTP 집계 범위 · ${labels.join(' · ') || '연결한 소스 전체'}`) : '';
-  const status = sourceStatus(detailReading, 'HTTP 계측') + scope;
+  const context = detailed ? note([`최근 ${windowLabel(range)}`, !demo && httpScope(env.sources.http)].filter(Boolean).join(' · ')) : '';
+  const status = sourceStatus(detailReading, 'HTTP 계측', detailed) + context;
   if (id === 'latency') {
-    return status + latencyCard(env, routes, range, detailed) + times;
+    return status + latencyCard(env, routes, detailed) + times;
   }
   const sorted = [...routes].sort((left, right) => (right.count ?? -1) - (left.count ?? -1));
-  return status + note(`최근 ${windowLabel(range)} · 경로별 호출량`)
-    + routeList(env, detailed ? sorted : sorted.slice(0, 5), 'traffic', detailed) + times;
+  return status + routeList(env, detailed ? sorted : sorted.slice(0, 5), 'traffic', detailed) + times;
 }
 
 function logsCard(demo, range, detailed, context) {
@@ -405,7 +410,7 @@ function workerCard(env, pulse) {
     </button>
     ${openNotice ? `<div class="dial-notice${pulse ? ' dial-pulse' : ''}">
       <span class="dial-notice-mark" aria-hidden="true">!</span>
-      ${cardLink('workers', `워커 재시작 ${restarts}회 · 상세 보기`)}
+      ${cardLink('workers', `워커 재시작 ${restarts}회 →`)}
       ${button('dismiss', '×', `class="dial-text-button" data-id="${event}" aria-label="이번 재시작 알림 닫기"`)}
     </div>` : ''}
     ${rows([['같은 그룹', 'web · 1개 / api · 1개']])}
@@ -467,12 +472,11 @@ function workerDetail(env, detail) {
     </figure>
     <div class="dial-chart-caption"><span>처음 ${first[selected]} MiB</span>
       <span>관측 피크 ${peak[selected]} MiB · ${workerClock(peak[0])}</span><span>점선은 상한 1,024 MiB</span></div>
-    <div class="dial-worker-summary"><strong>3개 실행</strong><strong>합계 1.8 GiB</strong><strong>상한 임박 1개</strong></div>
+    <div class="dial-worker-summary"><strong>합계 1.8 GiB</strong><strong>상한 임박 1개</strong></div>
     <h4>인스턴스별 메모리</h4>${meters}
-    <h4>같은 호스트에서 차지하는 비중</h4>
-    ${rows([['호스트 전체 CPU 용량 중', '0.4 / 4코어 · 10%'], ['사용 중인 호스트 CPU 중', '0.4 / 1.6코어 · 25%'],
-      ['호스트 전체 RAM 용량 중', '1.8 / 8 GiB · 22.5%'], ['사용 중인 호스트 RAM 중', '1.8 / 4 GiB · 45%'],
-      ['자기 컨테이너 상한 중', `${detail.worker} · ${used} MiB / 1 GiB · ${saturation}%`]])}
+    <h4>호스트 내 워커 비중</h4>
+    ${rows([['전체 CPU 대비', '0.4 / 4코어 · 10%'], ['사용 중인 CPU 대비', '0.4 / 1.6코어 · 25%'],
+      ['전체 RAM 대비', '1.8 / 8 GiB · 22.5%'], ['사용 중인 RAM 대비', '1.8 / 4 GiB · 45%']])}
     <div class="dial-detail-actions">
       ${cardLink('logs', '이 워커의 오류 보기 →')}
       ${button('simulate', '재시작 이벤트 모의 발생', 'class="dial-button"')}
@@ -541,19 +545,20 @@ export class Dashboard {
     const {env, repo} = this;
     const demo = fixtureFor(repo, env);
     const cards = env.cards.filter(id => cardById.has(id) && !env.hidden.includes(id));
+    const scope = !demo && cards.some(id => id === 'traffic' || id === 'latency') && httpScope(env.sources.http);
     const folds = keepRanks ? this.overview.querySelectorAll('details[data-rank]') : [];
     const focused = document.activeElement;
     const restore = focused instanceof HTMLButtonElement && this.overview.contains(focused)
       ? {...focused.dataset, className: focused.className} : null;
     this.overview.innerHTML = `<div class="dial-board-head">
-      <h2>운영 항목</h2>
+      <h2 class="visually-hidden">운영 항목</h2>
+      ${scope ? note(scope) : ''}
       ${button('toggle-layout', this.editing ? '완료' : '항목 편집', `class="dial-button" aria-pressed="${this.editing}"`)}
       </div>
       ${this.editing ? this.layoutEditor(cards) : ''}
       ${cards.length ? `<div class="dial-board">${cards.map(id => this.card(id, demo)).join('')}</div>` : `<div class="dial-board-empty">
         <h3>표시할 운영 항목이 없습니다</h3>
-        ${note(Object.keys(env.sources).length ? '연결·설정에서 소스 상태와 표시할 카드를 확인하세요.' : '소스를 연결하고 수집 가능한 항목을 선택할 수 있습니다.')}
-        ${button('dashboard-settings', '연결·설정', 'class="dial-button"')}
+        ${button('dashboard-settings', Object.keys(env.sources).length ? '연결 확인 및 카드 선택' : '소스 연결', 'class="dial-button"')}
       </div>`}`;
     if (restore && !this.restoreFocus(restore, this.overview) && restore.action === 'pin') {
       this.overview.querySelector('[data-card="latency"] .dial-card-title')?.focus({preventScroll: true});
@@ -572,7 +577,7 @@ export class Dashboard {
     const {env, repo} = this;
     const available = [...cards.map(id => cardById.get(id)), ...CATALOG.filter(({id}) => !cards.includes(id))];
     return `<section class="dial-layout" aria-label="운영 항목 편집">
-      ${note('드래그하거나 ↑·↓ 키를 눌러 순서를 바꾸세요. 다시 표시하는 항목은 맨 아래에 놓입니다.')}
+      ${note('드래그 또는 ↑·↓로 정렬하세요. 다시 표시한 카드는 맨 아래에 추가됩니다.')}
       <ul>${available.map(({id, title, description}) => {
         const index = cards.indexOf(id);
         const shown = index >= 0;
@@ -592,9 +597,9 @@ export class Dashboard {
   card(id, demo) {
     const {title} = cardById.get(id);
     return `<article class="dial-card" data-card="${id}" ${this.editing ? `data-order-card="${id}"` : ''}>
-      <h3>${button('detail', title, `class="dial-card-title" data-id="${id}"`)}</h3>
+      <h3><button type="button" class="dial-card-title" data-action="detail" data-id="${id}" aria-label="${escapeHtml(title)} 상세">
+        ${escapeHtml(title)}<span aria-hidden="true">→</span></button></h3>
       ${this.cardContent(id, demo, false)}
-      ${id !== 'workers' ? cardLink(id) : ''}
     </article>`;
   }
 
@@ -658,7 +663,7 @@ export class Dashboard {
     const demo = fixtureFor(repo, env);
     dialog.dataset.detail = detail.id;
     const title = detail.id === 'workers' && demo === fixtureData.store ? '워커 인스턴스 3개' : cardById.get(detail.id).title;
-    dialog.innerHTML = `<header class="dial-peek-toolbar"><div><span>▣ &nbsp;상세</span>
+    dialog.innerHTML = `<header class="dial-peek-toolbar"><div>
       ${detail.from ? button('back-detail', '이전', 'class="dial-button"') : ''}</div><div>
       ${button('fullscreen', this.expanded ? '원래 크기' : '전체화면', `class="dial-button" aria-pressed="${this.expanded}"`)}
       ${button('close-detail', '× 닫기', 'class="dial-button"')}

@@ -292,12 +292,17 @@ test('registers an empty repository, discovers real card capabilities, and resto
   assert.equal(await page.locator('[data-card]').count(), 0);
 
   await page.getByTestId('settings').click();
+  const httpHelp = await page.getByTestId('http-url').getAttribute('aria-describedby');
+  await expectText(page.locator('#' + httpHelp), /기본 범위는 소스 전체.*job 또는 instance/);
   await page.getByTestId('openapi-url').fill(`${sources.origin}/openapi.json`);
   await page.getByTestId('sources-check').click();
   await expectVisible(select(page, 'routes'));
   assert.equal(await select(page, 'routes').isEnabled(), true);
   assert.equal(await select(page, 'latency').isEnabled(), false);
   assert.equal(await select(page, 'traffic').isEnabled(), false);
+  const storeOnly = page.getByRole('group', {name: 'store-platform 예시에서만 제공', exact: true});
+  await expectVisible(storeOnly);
+  assert.equal(await storeOnly.getByRole('checkbox', { disabled: true }).count(), 2);
   assert.equal(await select(page, 'routes').isChecked(), true);
   await select(page, 'routes').uncheck();
   await page.getByRole('button', { name: '연결 수정' }).click();
@@ -327,6 +332,11 @@ test('registers an empty repository, discovers real card capabilities, and resto
 
   const host = card(page, 'host');
   await expectText(host, 'acceptance-host');
+  const scope = page.getByText('HTTP 집계 범위 · 연결한 소스 전체', { exact: true });
+  await expectVisible(scope);
+  assert.equal(await scope.count(), 1);
+  assert.equal(await host.locator('[data-action="detail"]').count(), 1);
+  await expectVisible(host.getByRole('button', { name: '호스트 자원 상세', exact: true }));
   await expectText(host, /37[.,]5\s*%/);
   await expectText(host, /\b(?:39[.,]\d+|40(?:[.,]\d+)?|41[.,]\d+)\s*%/);
   await checkRawHost(t, sources.hostEvaluationTime);
@@ -338,20 +348,25 @@ test('registers an empty repository, discovers real card capabilities, and resto
   sources.setOffline(true);
   const refresh = page.getByTestId('refresh');
   await refresh.click();
-  await expectText(host.locator('.dial-source-error'), /503.*마지막 성공/);
+  await expectText(page.locator('#workspace-status'), /503.*마지막 성공/s);
+  await expectText(host.locator('.dial-source-error'), '조회 실패 · 이전 값 표시');
   await expectText(host, /37[.,]5\s*%/);
   await expectVisible(card(page, 'traffic'));
   await page.getByTestId('global-day').click();
   await waitForRefresh(page);
-  await expectText(host.locator('.dial-source-error'), /503.*마지막 성공/);
+  await expectText(page.locator('#workspace-status'), /503.*마지막 성공/s);
+  await expectText(host.locator('.dial-source-error'), '조회 실패 · 이전 값 표시');
   await expectText(host, /37[.,]5\s*%/);
   await host.locator('[data-action="detail"]').first().click();
   await expectVisible(hostDetail);
+  await expectText(hostDetail.getByRole('status'), '503');
+  await expectText(hostDetail, '마지막 조회 성공');
   assert.equal(await hostDetail.locator('.dial-chart').count(), 0);
   await page.keyboard.press('Escape');
   await page.getByTestId('global-hour').click();
   await waitForRefresh(page);
-  await expectText(host.locator('.dial-source-error'), /503.*마지막 성공/);
+  await expectText(page.locator('#workspace-status'), /503.*마지막 성공/s);
+  await expectText(host.locator('.dial-source-error'), '조회 실패 · 이전 값 표시');
 
   sources.setOffline(false);
   await refresh.click();
@@ -363,6 +378,7 @@ test('registers an empty repository, discovers real card capabilities, and resto
   const latency = card(page, 'latency');
   await latency.locator('[data-action="detail"]').first().click();
   const apiDetail = detail(page, 'latency');
+  await expectText(apiDetail, '최근 1시간 · HTTP 집계 범위 · 연결한 소스 전체');
   await expectText(apiDetail, /GET\s*\/orders/);
   await expectText(apiDetail, /\b280\s*ms/);
   await expectText(apiDetail, /표본 없음 · 0건/);
@@ -450,7 +466,8 @@ test('keeps missing pins actionable and explains empty latency rankings', async 
 
   current = 'offline';
   await page.getByTestId('global-day').click();
-  await expectText(latency, '503');
+  await expectText(page.locator('#workspace-status'), '503');
+  await expectText(latency.locator('.dial-source-error'), '조회 실패');
   await expectText(latency, /GET.*\/orders.*관측 여부 미확인/s);
   current = 'complete';
   await page.getByTestId('global-hour').click();
@@ -471,7 +488,9 @@ test('keeps missing pins actionable and explains empty latency rankings', async 
   baseline = 'empty';
   current = 'empty';
   await page.getByTestId('refresh').click();
-  await expectText(latency, '현재 p95를 비교할 표본 부족');
+  const lowSamples = latency.getByText('현재 p95 표본 부족 · 경로당 20건 이상 필요', { exact: true });
+  await expectVisible(lowSamples);
+  assert.equal(await lowSamples.count(), 1);
   current = 'counts';
   await page.getByTestId('refresh').click();
   await expectText(latency, '현재 p95 미계측');
@@ -506,6 +525,8 @@ test('preserves expanded latency rankings and keyboard focus across refreshes', 
   await page.locator('#setup').waitFor({ state: 'hidden' });
   const latency = card(page, 'latency');
   const summary = latency.locator('summary').filter({ hasText: '현재 p95' });
+  await page.bringToFront();
+  await page.waitForFunction(() => !document.hidden);
   await summary.focus();
   await summary.press('Enter');
   const previous = await summary.elementHandle();

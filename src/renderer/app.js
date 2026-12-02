@@ -88,7 +88,6 @@ function render() {
     heading.innerHTML = `
       <div class="project-heading">
         <div class="project-identity">
-          <div class="project-context">저장소 운영 현황${repo.fixture && env.name === 'Production' ? '<span class="demo-label">모의 데이터</span>' : ''}</div>
           <h1>${h(repo.name)}</h1>
           <label class="environment-label">
             <span class="visually-hidden">환경</span>
@@ -96,6 +95,7 @@ function render() {
               ${ENVIRONMENTS.map((name) => `<option${name === env.name ? ' selected' : ''}>${name}</option>`).join('')}
             </select>
           </label>
+          ${repo.fixture && env.name === 'Production' ? '<span class="demo-label">모의 데이터</span>' : ''}
         </div>
         <div class="project-actions">
           <div class="range-picker" role="group" aria-label="조회 기간">
@@ -111,7 +111,7 @@ function render() {
     heading.innerHTML = `
       <section class="welcome">
         <h1>저장소 운영 현황</h1>
-        <p>Git 저장소를 추가하고 환경별로 확인할 운영 항목을 고르세요.</p>
+        <p>저장소를 추가해 운영 지표를 연결하세요.</p>
         <button type="button" class="app-button quiet" data-action="demo" data-testid="demo-load">예시 둘러보기</button>
       </section>`;
   }
@@ -139,11 +139,11 @@ function renderStatus() {
   const busy = env && pending.has(refreshKey(repo, env, state.range));
   const issues = Object.entries(cache).filter(([, reading]) => reading.status === 'error');
   status.innerHTML = saveError ? `<p class="status-error">${h(saveError)}</p>` : '';
-  if (busy) status.insertAdjacentHTML('beforeend', '<p class="status-progress">관측 소스를 조회하는 중…</p>');
+  if (busy) status.insertAdjacentHTML('beforeend', '<p class="visually-hidden">관측 소스 조회 중…</p>');
   for (const [kind, reading] of issues) {
     const last = reading.lastSuccessAt && time.format(new Date(reading.lastSuccessAt)) + ' KST';
     status.insertAdjacentHTML('beforeend', `<p class="status-error"><strong>${h(sourceName[kind])}</strong> · ${h(reading.error)}
-      ${last ? '<span>마지막 성공 ' + h(last) + '의 값을 표시합니다.</span>' : ''}</p>`);
+      ${last ? '<span>마지막 성공 ' + h(last) + '</span>' : ''}</p>`);
   }
   const refreshButton = heading.querySelector('[data-action="refresh"]');
   if (refreshButton) {

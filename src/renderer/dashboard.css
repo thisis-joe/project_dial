@@ -31,7 +31,7 @@
 }
 
 .dial-board-head { margin: 16px 0 10px; }
-.dial-board-head h2 { font-size: 1rem; font-weight: 700; }
+.dial-board-head > button { margin-inline-start: auto; }
 .dial-board, .dial-rank-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -59,7 +59,6 @@
 .dial-card:first-child { border-top: 3px solid var(--dial-accent); padding-top: 12px; }
 .dial-card h3 { font-size: 1rem; }
 .dial-card h4, .dial-peek h4 { font-size: .925rem; font-weight: 700; }
-.dial-card > .dial-text-button:last-child { align-self: start; margin-top: auto; }
 .dial-board-empty { display: grid; gap: 8px; justify-items: start; }
 .dial-board-empty h3 { font-size: 1rem; }
 
@@ -78,10 +77,14 @@
 
 .dial-dashboard .dial-card-title {
   color: var(--dial-ink);
+  width: 100%;
+  justify-content: space-between;
+  gap: .5rem;
   padding: 0;
   font-size: 1rem;
   font-weight: 700;
 }
+.dial-card-title span { color: var(--dial-accent); }
 
 .dial-dashboard :is(.dial-card-title, .dial-text-button):hover, .dial-peek .dial-text-button:hover { text-decoration: underline; }
 
@@ -175,7 +178,6 @@
 }
 
 .dial-rank-fold summary { color: var(--dial-accent); }
-.dial-rank-fold summary small { color: var(--dial-muted); }
 .dial-rank-fold summary .dial-route-line { margin-top: 4px; padding-left: 12px; }
 .dial-route-list li { border-top: 1px solid var(--dial-border); padding: 5px 0; }
 .dial-route-list li:last-child { padding-bottom: 0; }

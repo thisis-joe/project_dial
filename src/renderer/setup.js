@@ -2,17 +2,18 @@ import { cardAvailability, CATALOG } from './dashboard.js';
 import { environment, ENVIRONMENTS, escapeHtml as h, readingResult, repositoryIdentity, SOURCE_KINDS, viewEnvironment } from './model.js';
 
 const sourceDetails = {
-  prometheus: ['Prometheus 호스트 자원', 'node_exporter에서 CPU와 RAM을 읽습니다.', 'https://metrics.example.com'],
-  openapi: ['OpenAPI / Swagger', 'JSON 또는 YAML 명세에서 API 경로를 찾습니다.', 'https://api.example.com/openapi.json'],
-  http: ['Prometheus HTTP 계측', '경로별 호출량과 응답시간 히스토그램을 읽습니다.', 'https://metrics.example.com']
+  prometheus: ['Prometheus 호스트 자원', 'node_exporter의 CPU·RAM', 'https://metrics.example.com'],
+  openapi: ['OpenAPI / Swagger', 'JSON·YAML 명세의 API 경로', 'https://api.example.com/openapi.json'],
+  http: ['Prometheus HTTP 계측', '요청 수와 응답시간 히스토그램을 메서드·경로별로 합산합니다. 기본 범위는 소스 전체입니다. 공유 서버는 job 또는 instance로 좁히세요.', 'https://metrics.example.com']
 };
 
-const field = (name, title, value, placeholder = '', type = 'text') => `
+const field = (name, title, value, placeholder = '', type = 'text', description = '') => `
   <label class="field">
-    <span>${title}</span>
+    <span id="label-${name}">${title}</span>
     <input name="${name}" data-testid="${name}" type="${type}" maxlength="1024"
+      ${description ? `aria-describedby="note-${name}"` : ''}
       value="${h(value)}" placeholder="${h(placeholder)}" spellcheck="false" autocomplete="off">
-  </label>`;
+  </label>${description ? `<p id="note-${name}" class="field-note">${h(description)}</p>` : ''}`;
 
 export class Setup {
   constructor(dialog, { onSave, onSource, repositories }) {
@@ -63,11 +64,11 @@ export class Setup {
   render() {
     const draft = this.draft;
     const expanded = new Set([...this.dialog.querySelectorAll('details[open]')].map((item) => item.dataset.source));
-    const title = { repo: 'Git 저장소 등록', sources: '관측 소스 연결', cards: '개요에 표시할 카드' }[draft.step];
+    const title = { repo: '저장소 등록', sources: '소스 연결', cards: '카드 선택' }[draft.step];
     this.dialog.innerHTML = `
       <div class="setup-bar">
         <div>
-          <span class="setup-context">${h(draft.repo?.name ?? '새 저장소')}${draft.step === 'repo' ? '' : ' / ' + h(draft.env.name)}</span>
+          ${draft.step === 'repo' ? '' : `<span class="setup-context">${h(draft.repo.name)} / ${h(draft.env.name)}</span>`}
           <h2 id="setup-title" tabindex="-1">${title}</h2>
         </div>
         <button type="button" class="app-button" data-setup="cancel" ${draft.busy ? 'disabled' : ''}>닫기</button>
@@ -103,7 +104,7 @@ export class Setup {
 
   preview() {
     const identity = repositoryIdentity(this.draft.repository);
-    return identity ? h(identity.name) + ' 이름으로 표시됩니다.' : '';
+    return identity && identity.name !== this.draft.repository.trim() ? '표시 이름 · ' + h(identity.name) : '';
   }
 
   sourceFields(kind) {
@@ -113,11 +114,8 @@ export class Setup {
     const isSameUrl = config.url && config.url === this.draft.env.sources[kind]?.url;
     const status = isSameUrl && current ? (current.error ?? '조회 확인됨') : '';
     return `
-      <section class="source-fields" aria-labelledby="source-${kind}">
-        <h3 id="source-${kind}">${title}</h3>
-        <p class="field-note">${description}</p>
-        ${field(kind + '-url', title + ' URL', config.url, placeholder, 'url')}
-        ${kind === 'http' ? '<p class="field-note">기본 범위는 이 주소의 전체 데이터입니다. 같은 메서드와 경로의 요청을 합산하므로 공유 서버에서는 job 또는 instance로 범위를 좁히세요.</p>' : ''}
+      <section class="source-fields" aria-labelledby="label-${kind}-url">
+        ${field(kind + '-url', title + ' URL', config.url, placeholder, 'url', description)}
         ${kind === 'openapi' ? '' : `
           <details class="source-options" data-source="${kind}">
             <summary>${kind === 'http' ? '범위와 지표 설정' : '호스트 범위 설정'}</summary>
@@ -143,7 +141,7 @@ export class Setup {
   }
 
   sourcesFields() {
-    return `<p class="setup-intro">연결할 주소만 입력하세요. 소스는 운영 데이터를 읽기 전용으로 조회합니다.</p>
+    return `<p class="setup-intro">조회할 소스만 입력하세요. 연결은 읽기 전용입니다.</p>
       <div class="setup-sources">${SOURCE_KINDS.map((kind) => this.sourceFields(kind)).join('')}</div>`;
   }
 
@@ -152,18 +150,28 @@ export class Setup {
     const env = viewEnvironment(draft.env, draft.range);
     const repo = this.dashboardRepo();
     const issues = Object.entries(env.readings).filter(([, result]) => result.status === 'error');
+    const choices = [];
+    const unavailable = new Map();
+    for (const { id, title, description } of CATALOG) {
+      const reason = cardAvailability(repo, env, id);
+      const checkbox = `<input type="checkbox" name="cards" value="${id}" data-testid="card-select-${id}"
+        ${draft.cards.includes(id) ? 'checked' : ''} ${reason ? 'disabled' : `aria-labelledby="card-title-${id}" aria-describedby="card-description-${id}"`}>`;
+      if (reason) {
+        const group = issues.some(([, result]) => result.error === reason) ? '소스 조회 실패' : reason;
+        if (!unavailable.has(group)) unavailable.set(group, []);
+        unavailable.get(group).push(`<label>${checkbox} ${h(title)}</label>`);
+      } else {
+        choices.push(`<label class="card-choice">${checkbox}
+          <span><strong id="card-title-${id}">${h(title)}</strong><small id="card-description-${id}">${h(description)}</small></span></label>`);
+      }
+    }
     return `
       ${issues.length ? `<ul class="source-issues">${issues.map(([kind, result]) =>
         `<li><strong>${sourceDetails[kind][0]}</strong> ${h(result.error)}</li>`).join('')}</ul>` : ''}
-      <div class="setup-card-list">${CATALOG.map(({ id, title, description }) => {
-        const unavailable = cardAvailability(repo, env, id);
-        return `<label class="card-choice">
-          <input type="checkbox" name="cards" value="${id}" data-testid="card-select-${id}"
-            ${draft.cards.includes(id) ? 'checked' : ''} ${unavailable ? 'disabled' : ''}
-            aria-describedby="card-description-${id}">
-          <span><strong>${h(title)}</strong><small id="card-description-${id}">${h(unavailable || description)}</small></span>
-        </label>`;
-      }).join('')}</div>`;
+      <div class="setup-card-list">${choices.join('')}</div>
+      ${[...unavailable].map(([reason, labels]) => `<fieldset class="unavailable-cards">
+        <legend>${h(reason)}</legend>${labels.join(' ')}
+      </fieldset>`).join('')}`;
   }
 
   dashboardRepo() {
@@ -179,7 +187,7 @@ export class Setup {
     if (step === 'sources') {
       return `
         ${repo.id ? '' : '<button type="button" class="app-button" data-setup="back">이전</button><button type="button" class="app-button" data-setup="skip" data-testid="sources-skip">저장소만 추가</button>'}
-        <button type="submit" class="app-button primary" data-testid="sources-check">${busy ? '조회 중…' : '연결 확인 및 카드 선택'}</button>`;
+        <button type="submit" class="app-button primary" data-testid="sources-check">${busy ? '조회 중…' : '연결 확인'}</button>`;
     }
     return `
       ${repo.fixture && env.name === 'Production' ? '' : '<button type="button" class="app-button" data-setup="back">연결 수정</button>'}

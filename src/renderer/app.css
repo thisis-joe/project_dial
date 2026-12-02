@@ -116,10 +116,9 @@ h1, h2, h3, p { margin: 0; }
 .app-button.quiet { border-color: transparent; background: transparent; color: var(--secondary); }
 
 .workspace { width: min(76rem, 100% - 2.5rem); margin: 0 auto; padding: 2rem 0 3rem; }
-.project-heading, .project-identity, .project-context, .project-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.project-heading, .project-identity, .project-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .project-heading { justify-content: space-between; align-items: end; gap: 1rem; margin-bottom: 1rem; }
 .project-identity { min-width: 0; }
-.project-context { flex-basis: 100%; color: var(--secondary); font-size: .86rem; }
 .demo-label { border: 1px solid var(--stroke); border-radius: .35rem; padding: 0 .35rem; background: var(--surface); font-size: .8em; }
 .project-identity h1, .welcome h1 { font-size: clamp(1.85rem, 4vw, 2.55rem); line-height: 1.08; letter-spacing: -.055em; }
 .environment-label select, .field select {
@@ -152,15 +151,14 @@ h1, h2, h3, p { margin: 0; }
 }
 .welcome p { color: var(--secondary); font-size: 1.02rem; }
 .welcome .app-button { margin-inline-start: -.55rem; }
-.status-progress, .status-error {
+.status-error {
   padding: .55rem .8rem;
   border-radius: .4rem;
-  background: var(--soft);
-  color: var(--secondary);
+  background: var(--danger-bg);
+  color: var(--danger);
   margin-bottom: .55rem;
   font-size: .85rem;
 }
-.status-error { color: var(--danger); background: var(--danger-bg); }
 .status-error span { margin-inline-start: .3rem; }
 
 #setup {
@@ -212,11 +210,9 @@ h1, h2, h3, p { margin: 0; }
 }
 .field input::placeholder { color: var(--secondary); opacity: 1; }
 .field-note { margin: .35rem 0 .7rem; color: var(--secondary); font-size: .84rem; }
-#repo-preview { min-height: 1.3em; }
 .setup-sources { display: grid; gap: .6rem; }
 .source-fields { border: 1px solid var(--stroke); border-radius: .52rem; padding: .7rem; min-width: 0; }
-.source-fields h3 { font-size: .98rem; }
-.source-fields .field-note { margin-top: .08rem; }
+.source-fields .field-note { margin-bottom: 0; }
 .source-options { color: var(--secondary); margin-top: .48rem; font-size: .86rem; }
 .source-options summary { cursor: pointer; }
 .source-option-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .5rem; margin-top: .45rem; }
@@ -225,9 +221,12 @@ h1, h2, h3, p { margin: 0; }
 .setup-card-list { display: grid; gap: .35rem; }
 .card-choice { display: flex; align-items: start; gap: .65rem; padding: .53rem .65rem; background: var(--surface); border: 1px solid var(--stroke); border-radius: .4rem; cursor: pointer; }
 .card-choice:has(input:checked) { border-color: var(--accent); background: var(--soft); }
-.card-choice:has(input:disabled) { color: var(--secondary); cursor: default; }
 .card-choice input { accent-color: var(--accent); margin-block-start: .22rem; }
 .card-choice small { display: block; color: var(--secondary); }
+#setup .unavailable-cards { margin-top: .7rem; color: var(--secondary); font-size: .84rem; }
+.unavailable-cards legend { padding: 0; font-weight: 620; }
+.unavailable-cards label { display: inline-flex; align-items: center; gap: .25rem; margin-inline-end: .65rem; }
+.unavailable-cards input { margin: 0; }
 
 @media (max-width: 530px) {
   .app-header { padding: .64rem .75rem; }
